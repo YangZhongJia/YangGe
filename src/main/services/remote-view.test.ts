@@ -210,3 +210,58 @@ it('历史事件只跟生命周期变化；拒绝与忙碌保留，定位旧窗�
   expect(order.slice(-2)).toEqual(['state', 'history'])
   expect(service.request('peer', true).ok).toBe(false)
 })
+
+describe('主动共享与白板批注', () => {
+  it('主动共享：邀请、接受、选屏后进入连接', () => {
+    const { service, sent } = setup()
+    expect(service.offer('peer')).toEqual({ ok: true })
+    const state = service.getState()!
+    expect(state).toMatchObject({ role: 'sharer', phase: 'offering' })
+    service.receive('peer', '127.0.0.1', { op: 'offer-accept', sessionId: state.sessionId })
+    expect(service.getState()?.phase).toBe('awaiting-consent')
+    expect(service.respond(state.sessionId, true)).toBe(true)
+    expect(service.captureReady(state.sessionId)).toBe(true)
+    expect(sent.map(p => p.op)).toContain('accept')
+  })
+
+  it('收到主动共享邀请，接受后进入等待连接', () => {
+    const { service, sent } = setup()
+    const id = randomUUID()
+    service.receive('peer', '127.0.0.1', { op: 'offer', sessionId: id })
+    expect(service.getState()).toMatchObject({ role: 'viewer', phase: 'invited' })
+    expect(service.respondOffer(id, true)).toBe(true)
+    expect(service.getState()?.phase).toBe('requesting')
+    expect(sent).toContainEqual({ op: 'offer-accept', sessionId: id })
+    expect(service.respondOffer(id, false)).toBe(false)
+  })
+
+  it('主动共享被拒绝后结束', () => {
+    const { service } = setup()
+    service.offer('peer')
+    const id = service.getState()!.sessionId
+    service.receive('peer', '127.0.0.1', { op: 'offer-reject', sessionId: id, reason: 'declined' })
+    expect(service.getState()).toMatchObject({ phase: 'ended', reason: 'declined' })
+  })
+
+  it('只有活跃会话的批注事件会向上抛出', async () => {
+    const { service, peer, sent } = setup()
+    const marks: unknown[] = []
+    service.on('annotation', mark => marks.push(mark))
+    const server = new TransferServer(0, { resolve: () => null, openScreen: (socket, frame) => service.open(socket, frame) }, '127.0.0.1')
+    servers.push(server); await server.start()
+    peer.tcpPort = ((server as unknown as { server: Server }).server.address() as AddressInfo).port
+    const id = invite(service)
+    const invalid = { id: 'm', tool: 'pen' as const, color: '#5850ec', width: 3, points: [{ x: 0.5, y: 0.5 }] }
+    service.receive('peer', '127.0.0.1', { op: 'mark', sessionId: id, mark: invalid })
+    expect(marks).toHaveLength(0)
+    service.respond(id, true); service.captureReady(id)
+    const accepted = sent.find(payload => payload.op === 'accept')
+    if (!accepted || accepted.op !== 'accept') throw new Error('缺少 accept')
+    const socket = createConnection({ host: '127.0.0.1', port: peer.tcpPort }); sockets.push(socket)
+    await new Promise<void>(resolve => socket.once('connect', resolve))
+    socket.write(encodeFrame({ type: 'screen-open', from: 'peer', sessionId: id, token: accepted.token }))
+    await expect.poll(() => service.getState()?.phase).toBe('active')
+    service.receive('peer', '127.0.0.1', { op: 'mark', sessionId: id, mark: invalid })
+    expect(marks).toHaveLength(1)
+  })
+})

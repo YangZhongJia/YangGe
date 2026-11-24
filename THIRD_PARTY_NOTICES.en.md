@@ -60,3 +60,7 @@ The Mahjong entry in the game center loads a separate third-party static page. I
 - Use: `classic.html` / `index.html` and their JS runtime copied as-is; only a "back to game center" link added
 - License: GNU General Public License v2, full text at [build/guandan/mahjong/LICENSE](build/guandan/mahjong/LICENSE); `three.min.js` is MIT
 - Copyright: upstream authors and contributors
+
+## FFmpeg
+
+The recorder's MP4 conversion uses the FFmpeg executable shipped with the installer. The FFmpeg license is included at `ffmpeg/LICENSE`; project home: https://ffmpeg.org/ .

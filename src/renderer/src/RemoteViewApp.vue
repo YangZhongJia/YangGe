@@ -2,10 +2,11 @@
 import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import { tr } from './utils/i18n'
 import PantryIcon from './components/PantryIcon.vue'
+import ScreenWhiteboardOverlay from './components/ScreenWhiteboardOverlay.vue'
 import { isPlainEscape } from './utils/escape'
 import { applyPerformanceProfile } from './utils/performance-profile'
 import { SCREEN_MAX_FRAME_BYTES, SCREEN_MAX_PIXELS } from '../../shared/protocol'
-import { isScreenMode, type ScreenImage, type ScreenSample, type ScreenSource, type ScreenState } from '../../shared/remote-view'
+import { isScreenMode, type ScreenImage, type ScreenMark, type ScreenSample, type ScreenSource, type ScreenState } from '../../shared/remote-view'
 
 const state = ref<ScreenState | null>(null)
 const sources = ref<ScreenSource[]>([])
@@ -19,6 +20,12 @@ const picture = ref<HTMLElement | null>(null)
 const viewport = ref<HTMLElement | null>(null)
 const error = ref('')
 const sourceName = ref('')
+const boardOpen = ref(false)
+const boardRef = ref<InstanceType<typeof ScreenWhiteboardOverlay> | null>(null)
+const displayCanvasEl = ref<HTMLCanvasElement | null>(null)
+const sharerPreviewEl = ref<HTMLVideoElement | null>(null)
+let remoteMarks: ScreenMark[] = []
+let remoteCursorPoint: { x: number; y: number } | null = null
 const subscriptions: Array<() => void> = []
 let stream: MediaStream | null = null
 let video: HTMLVideoElement | null = null
@@ -37,10 +44,14 @@ let generation = 0
 let staleTimer: ReturnType<typeof setTimeout> | undefined
 let pan: { x: number; y: number; left: number; top: number } | null = null
 const sharer = computed(() => state.value?.role === 'sharer')
-const compact = computed(() => sharer.value && state.value?.phase !== 'awaiting-consent')
+const compact = computed(() => sharer.value && state.value?.phase !== 'awaiting-consent' && !boardOpen.value)
 const title = computed(() => sharer.value
-  ? tr('{0} 正在查看你的屏幕', { 0: state.value?.peerName ?? '' })
-  : tr('查看 {0} 的屏幕', { 0: state.value?.peerName ?? '' }))
+  ? state.value?.offer
+    ? tr('正在共享你的屏幕')
+    : tr('{0} 正在查看你的屏幕', { 0: state.value?.peerName ?? '' })
+  : state.value?.phase === 'invited'
+    ? tr('{0} 想分享屏幕给你', { 0: state.value?.peerName ?? '' })
+    : tr('查看 {0} 的屏幕', { 0: state.value?.peerName ?? '' }))
 watchEffect(() => { document.title = tr('屏幕协助') })
 
 function live(id: string, run: number): boolean {
@@ -61,6 +72,10 @@ function cleanup(): void {
   if (encoder) { encoder.width = encoder.height = 0; encoder = null }
   if (displayCanvas) displayCanvas.width = displayCanvas.height = 0
   displayCanvas = null
+  displayCanvasEl.value = null
+  boardOpen.value = false
+  remoteMarks = []
+  remoteCursorPoint = null
   picture.value?.replaceChildren()
   sources.value = []
   received.value = false
@@ -72,6 +87,10 @@ function stop(): void {
 }
 function decline(): void {
   if (state.value) void window.pantry.respondScreen(state.value.sessionId, false)
+}
+function respondOffer(accept: boolean): void {
+  if (state.value?.phase !== 'invited') return
+  void window.pantry.respondScreenOffer(state.value.sessionId, accept)
 }
 function fail(id: string, reason: 'permission-denied' | 'capture-failed' = 'capture-failed'): void {
   cleanup()
@@ -182,6 +201,7 @@ async function display(image: ScreenImage): Promise<void> {
       if (!context) throw new Error('画布不可用')
       context.drawImage(bitmap, 0, 0)
     }
+    displayCanvasEl.value = target
     target.setAttribute('role', 'img')
     target.setAttribute('aria-label', title.value)
     if (!target.parentNode) picture.value.appendChild(target)
@@ -197,6 +217,83 @@ async function display(image: ScreenImage): Promise<void> {
     displaying = false
   }
 }
+function sendMark(mark: ScreenMark): void {
+  if (!state.value) return
+  void window.pantry.sendScreenMark(state.value.sessionId, mark)
+}
+function sendCursor(point: { x: number; y: number }): void {
+  if (!state.value) return
+  void window.pantry.sendScreenCursor(state.value.sessionId, point)
+}
+function clearMarks(): void {
+  if (!state.value) return
+  void window.pantry.clearScreenMarks(state.value.sessionId)
+}
+async function saveBoard(): Promise<void> {
+  const board = boardRef.value
+  if (!state.value || !board) return
+  try {
+    let target: HTMLCanvasElement | HTMLVideoElement | null = displayCanvasEl.value
+    if (!target && sharerPreviewEl.value?.videoWidth) target = sharerPreviewEl.value
+    if (!target) return
+    const width = target instanceof HTMLVideoElement ? target.videoWidth : target.width
+    const height = target instanceof HTMLVideoElement ? target.videoHeight : target.height
+    const out = document.createElement('canvas')
+    out.width = width; out.height = height
+    const ctx = out.getContext('2d')
+    if (!ctx) return
+    ctx.drawImage(target, 0, 0, width, height)
+    const overlay = await board.exportMarks(width, height)
+    if (overlay) {
+      const bitmap = await createImageBitmap(new Blob([overlay], { type: 'image/png' }))
+      ctx.drawImage(bitmap, 0, 0)
+      bitmap.close()
+    }
+    const bytes = await new Promise<ArrayBuffer | null>(resolve => out.toBlob(blob => resolve(blob ? blob.arrayBuffer() : null), 'image/png'))
+    if (bytes) await window.pantry.sendImageBytes(state.value.peerId, '屏幕批注.png', bytes)
+  } catch { /* 保存失败不打断共享 */ }
+}
+async function toggleBoard(): Promise<void> {
+  if (!state.value) return
+  if (sharer.value) {
+    const next = !boardOpen.value
+    if (!await window.pantry.setScreenWhiteboard(state.value.sessionId, next)) return
+    boardOpen.value = next
+    if (next) { await attachSharerPreview(); await replayRemoteMarks() }
+  } else {
+    boardOpen.value = !boardOpen.value
+    if (boardOpen.value) await replayRemoteMarks()
+  }
+}
+async function attachSharerPreview(): Promise<void> {
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  const video = sharerPreviewEl.value
+  if (!video || !stream) return
+  video.srcObject = stream
+  video.muted = true
+  video.playsInline = true
+  await video.play().catch(() => undefined)
+}
+async function replayRemoteMarks(): Promise<void> {
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  for (const mark of remoteMarks) boardRef.value?.addRemoteMark(mark)
+  if (remoteCursorPoint) boardRef.value?.addRemoteCursor(remoteCursorPoint)
+}
+function receiveAnnotation(mark: ScreenMark): void {
+  remoteMarks.push(mark)
+  if (remoteMarks.length > 200) remoteMarks.shift()
+  if (boardOpen.value) boardRef.value?.addRemoteMark(mark)
+}
+function receiveCursor(point: { x: number; y: number }): void {
+  remoteCursorPoint = point
+  if (boardOpen.value) boardRef.value?.addRemoteCursor(point)
+}
+function receiveClear(): void {
+  remoteMarks = []
+  remoteCursorPoint = null
+  boardRef.value?.clearRemote()
+}
+
 function changeMode(event: Event): void {
   const mode = (event.target as HTMLSelectElement).value
   if (state.value && isScreenMode(mode)) void window.pantry.setScreenMode(state.value.sessionId, mode)
@@ -220,7 +317,11 @@ function movePan(event: PointerEvent): void {
 
 onMounted(async () => {
   subscriptions.push(window.pantry.onScreenState(acceptState), window.pantry.onScreenSample(request => { void sample(request) }),
-    window.pantry.onScreenImage(image => { void display(image) }), window.pantry.onSettingsUpdated(settings => {
+    window.pantry.onScreenImage(image => { void display(image) }),
+    window.pantry.onScreenAnnotation(mark => receiveAnnotation(mark)),
+    window.pantry.onScreenCursorMark(mark => receiveCursor(mark)),
+    window.pantry.onScreenCleared(() => receiveClear()),
+    window.pantry.onSettingsUpdated(settings => {
       document.documentElement.dataset.theme = settings.theme
     }))
   document.addEventListener('keydown', keydown)
@@ -240,11 +341,14 @@ window.addEventListener('beforeunload', cleanup, { once: true })
     <header class="toolbar">
       <span class="screen-icon" aria-hidden="true"><PantryIcon name="screen" :size="20" /></span>
       <div class="identity" :title="`${state.peerName} · ${state.peerIp}${sourceName ? ' · ' + sourceName : ''}`"><strong>{{ compact ? (state.phase === 'active' ? tr('正在共享屏幕') : tr('正在准备屏幕连接…')) : tr('屏幕协助') }}</strong><span>{{ state.peerName }}<template v-if="!compact"> · {{ state.peerIp }}</template></span></div>
+      <button v-if="sharer && state.phase === 'active'" class="board-toggle" :aria-pressed="boardOpen" @click="toggleBoard">
+        {{ boardOpen ? tr('收起白板') : tr('白板') }}
+      </button>
       <button v-if="state.phase !== 'awaiting-consent'" class="stop" @click="stop">{{ state.phase === 'requesting' || state.phase === 'preparing' ? tr('取消') : sharer ? tr('停止共享') : tr('结束查看') }}</button>
     </header>
     <section v-if="sharer && state.phase === 'awaiting-consent'" class="consent" aria-live="polite">
       <div class="selection-body">
-        <h1>{{ tr('{0} 想查看你的屏幕', { 0: state.peerName }) }}</h1>
+        <h1>{{ state.offer ? tr('对方已接受，选择要分享的屏幕') : tr('{0} 想查看你的屏幕', { 0: state.peerName }) }}</h1>
         <p>{{ tr('仅查看本次选择的屏幕，你可以随时停止。') }}</p>
         <div v-if="sources.length" class="sources" role="radiogroup" :aria-label="tr('选择屏幕')">
           <label v-for="source in sources" :key="source.id" :class="{ selected: selected === source.id }">
@@ -261,6 +365,49 @@ window.addEventListener('beforeunload', cleanup, { once: true })
         <button v-else class="primary" :disabled="!selected || preparing" @click="share">{{ tr('开始共享') }}</button>
       </div>
     </section>
+    <section v-else-if="sharer && state.phase === 'offering'" class="consent" aria-live="polite">
+      <div class="selection-body">
+        <h1>{{ tr('正在等待 {0} 接受共享', { 0: state.peerName }) }}</h1>
+        <p>{{ tr('对方接受后，你可以在本机选择要分享的屏幕。') }}</p>
+      </div>
+      <div class="actions">
+        <button class="danger" @click="stop">{{ tr('取消共享') }}</button>
+      </div>
+    </section>
+    <section v-else-if="!sharer && state.phase === 'invited'" class="consent" aria-live="polite">
+      <div class="selection-body">
+        <h1>{{ tr('{0} 想分享屏幕给你', { 0: state.peerName }) }}</h1>
+        <p>{{ tr('接受后你会看到对方的屏幕，也可以在白板上批注。') }}</p>
+      </div>
+      <div class="actions">
+        <button @click="respondOffer(false)">{{ tr('拒绝') }}</button>
+        <button class="primary" @click="respondOffer(true)">{{ tr('接受共享') }}</button>
+      </div>
+    </section>
+    <section v-else-if="sharer && state.phase === 'active' && !boardOpen" class="consent" aria-live="polite">
+      <div class="selection-body">
+        <h1>{{ tr('正在共享屏幕') }}</h1>
+        <p>{{ tr('对方可以看到画面；打开白板后双方都能批注，但不会获得鼠标键盘控制。') }}</p>
+      </div>
+      <div class="actions">
+        <button class="primary" @click="toggleBoard">{{ tr('打开白板') }}</button>
+      </div>
+    </section>
+    <template v-else-if="sharer && boardOpen && state.phase === 'active'">
+      <div class="sharer-board">
+        <video ref="sharerPreviewEl" class="sharer-video" muted playsinline></video>
+        <ScreenWhiteboardOverlay
+          ref="boardRef"
+          :target="sharerPreviewEl"
+          :peer-name="state.peerName"
+          role="sharer"
+          @mark="sendMark"
+          @cursor="sendCursor"
+          @clear="clearMarks"
+          @save="saveBoard"
+        />
+      </div>
+    </template>
     <template v-else-if="!sharer">
       <div class="controls">
         <label>{{ tr('流畅度') }}
@@ -276,13 +423,25 @@ window.addEventListener('beforeunload', cleanup, { once: true })
           <button :aria-pressed="fit" @click="fit = true">{{ tr('适应窗口') }}</button>
           <button :aria-pressed="!fit" @click="fit = false">100%</button>
         </div>
+        <button class="board-toggle" :aria-pressed="boardOpen" @click="toggleBoard">{{ boardOpen ? tr('收起白板') : tr('白板') }}</button>
       </div>
       <div class="screen-area">
         <div ref="viewport" class="viewport" :class="{ fit }" tabindex="0" :aria-label="title"
           @pointerdown="startPan" @pointermove="movePan" @pointerup="pan = null" @lostpointercapture="pan = null" @contextmenu.prevent>
           <div ref="picture" class="picture"></div>
-          <p v-if="!received" class="waiting" role="status"><PantryIcon name="screen" :size="32" /><span>{{ state.phase === 'requesting' ? tr('等待对方同意…') : tr('正在连接屏幕…') }}</span></p>
+          <p v-if="!received" class="waiting" role="status"><PantryIcon name="screen" :size="32" /><span>{{ state.phase === 'requesting' ? (state.offer ? tr('等待对方选择屏幕…') : tr('等待对方同意…')) : tr('正在连接屏幕…') }}</span></p>
         </div>
+        <ScreenWhiteboardOverlay
+          v-if="boardOpen && state.phase === 'active'"
+          ref="boardRef"
+          :target="displayCanvasEl"
+          :peer-name="state.peerName"
+          role="viewer"
+          @mark="sendMark"
+          @cursor="sendCursor"
+          @clear="clearMarks"
+          @save="saveBoard"
+        />
         <p v-if="stale" class="stale" role="status">{{ tr('画面暂未更新') }}</p>
       </div>
       <footer>{{ tr('仅查看画面，可通过聊天指导对方操作') }}</footer>
@@ -332,6 +491,10 @@ p { margin: 0; color: var(--text-2); line-height: 1.6; }
 .fit .picture :deep(canvas) { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; cursor: default; }
 .waiting { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; pointer-events: none; color: var(--text-2); }
 footer { flex-shrink: 0; padding: 6px 16px; color: var(--text-2); font-size: var(--font-xs); border-top: 1px solid var(--line); }
+.sharer-board { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; background: var(--bg-chat); overflow: hidden; }
+.sharer-video { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; background: var(--bg-chat); }
+.sharer-board :deep(.screen-board) { inset: 0; }
+.board-toggle { flex-shrink: 0; }
 .sharing { border: 1px solid var(--line); box-sizing: border-box; }
 .sharing .toolbar { -webkit-app-region: drag; }
 .sharing button { -webkit-app-region: no-drag; }

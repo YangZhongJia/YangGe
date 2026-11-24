@@ -711,9 +711,15 @@ export type ScreenRejectReason = typeof SCREEN_REJECT_REASONS[number]
 export type ScreenEndReason = typeof SCREEN_END_REASONS[number]
 export type ScreenPayload =
   | { op: 'request'; sessionId: string }
+  | { op: 'offer'; sessionId: string }
+  | { op: 'offer-accept'; sessionId: string }
+  | { op: 'offer-reject'; sessionId: string; reason: ScreenRejectReason }
   | { op: 'accept'; sessionId: string; token: string }
   | { op: 'reject'; sessionId: string; reason: ScreenRejectReason }
   | { op: 'end'; sessionId: string; reason: ScreenEndReason }
+  | { op: 'mark'; sessionId: string; mark: ScreenMark }
+  | { op: 'cursor'; sessionId: string; x: number; y: number }
+  | { op: 'clear'; sessionId: string }
 export type ScreenOpenFrame = { type: 'screen-open'; from: string; sessionId: string; token: string }
 export type ScreenFrame = { type: 'screen-frame'; sessionId: string; seq: number; width: number; height: number; len: number }
 export type ScreenTcpFrame = ScreenOpenFrame | ScreenFrame
@@ -770,4 +776,5 @@ export function isAvatarHash(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 }
 import type { PkGame, PkResult } from './pk'
+import type { ScreenMark } from './remote-view'
 import type { WorkTaskStatus } from './work-task'

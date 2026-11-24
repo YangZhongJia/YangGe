@@ -137,6 +137,15 @@ describe('自更新请求复核与本地包查找', () => {
 })
 
 describe('UpdateRequestGate', () => {
+  it('等待安装包期间拒绝新的更新请求', () => {
+    const gate = new UpdateRequestGate()
+    expect(gate.hasPending(1_000)).toBe(false)
+    gate.begin({ nodeId: 'node-a', version: '0.28.0', platform: 'win', arch: 'x64' }, 1_000)
+    expect(gate.hasPending(1_100)).toBe(true)
+    expect(gate.consume('node-a', 'YangGe-0.28.0-win-x64-setup.exe', 1024, 1_100)).toBe(true)
+    expect(gate.hasPending(1_200)).toBe(false)
+  })
+
   it('只消费有效期内来源、包名和大小全部匹配的一次 offer', () => {
     const gate = new UpdateRequestGate()
     gate.begin({ nodeId: 'node-a', version: '0.28.0', platform: 'linux', arch: 'x64' }, 1_000)

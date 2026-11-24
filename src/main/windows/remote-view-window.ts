@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tr } from '../../i18n'
 import { IpcChannels, IpcEvents } from '../../shared/ipc'
 import { CAPS, LIMITS, SCREEN_MAX_FRAME_BYTES, isScreenSessionId } from '../../shared/protocol'
+import { isScreenMark, type ScreenMark, type ScreenCursorMark } from '../../shared/remote-view'
 import { isScreenMode, type ScreenAvailability, type ScreenImage, type ScreenSource, type ScreenState } from '../../shared/remote-view'
 import { RemoteViewService, type RemoteViewDeps } from '../services/remote-view'
 import { LinuxScreenLock } from '../util/linux-screen-lock'
@@ -29,6 +30,8 @@ export class RemoteViewWindows {
   private pendingDisplay: Pending<void> | null = null
   private queuedImage: ScreenImage | null = null
   private viewerReady = false
+  private whiteboardOpen = false
+  private compactBounds: Electron.Rectangle | null = null
 
   constructor(private readonly main: () => BrowserWindow | null, private readonly capabilitiesChanged: () => void, private readonly beforeCapture?: () => Promise<void>) {
     this.registerIpc()
@@ -59,6 +62,9 @@ export class RemoteViewWindows {
     this.service = service
     service.on('state', (state: ScreenState) => this.update(state))
     service.on('focus', () => { this.win?.show(); this.win?.focus() })
+    service.on('annotation', (mark: ScreenMark) => this.broadcastBoardEvent(IpcEvents.screenAnnotation, mark))
+    service.on('cursor', (mark: ScreenCursorMark) => this.broadcastBoardEvent(IpcEvents.screenCursor, mark))
+    service.on('cleared', () => this.broadcastBoardEvent(IpcEvents.screenCleared, null))
     return service
   }
 
@@ -96,6 +102,34 @@ export class RemoteViewWindows {
   private async refreshLock(): Promise<void> {
     if (this.linux) this.setLocked(await this.linux.refresh())
     else this.refreshNativeLock()
+  }
+
+  private broadcastBoardEvent(channel: string, payload: unknown): void {
+    this.win?.webContents.send(channel, payload)
+  }
+
+  private setWhiteboard(sessionId: string, open: boolean): boolean {
+    const state = this.service?.getState()
+    const win = this.win
+    if (!state || !win || win.isDestroyed() || state.sessionId !== sessionId || state.role !== 'sharer' || state.phase !== 'active') return false
+    if (open === this.whiteboardOpen) return true
+    if (open) {
+      this.compactBounds = win.getBounds()
+      win.setResizable(true)
+      win.setMinimumSize(720, 480)
+      const area = screen.getDisplayMatching(win.getBounds()).workArea
+      const width = Math.min(1120, area.width)
+      const height = Math.min(760, area.height)
+      win.setBounds({ width, height, x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + (area.height - height) / 2) })
+    } else {
+      const bounds = this.compactBounds
+      win.setMinimumSize(1, 1)
+      win.setResizable(false)
+      if (bounds) win.setBounds(bounds)
+      this.compactBounds = null
+    }
+    this.whiteboardOpen = open
+    return true
   }
 
   private update(state: ScreenState): void {
@@ -193,6 +227,8 @@ export class RemoteViewWindows {
     this.pendingDisplay = null
     this.queuedImage = null
     this.viewerReady = false
+    this.whiteboardOpen = false
+    this.compactBounds = null
     const win = this.win
     this.win = null
     if (win && !win.isDestroyed()) win.destroy()
@@ -282,6 +318,36 @@ export class RemoteViewWindows {
     })
     ipcMain.handle(IpcChannels.screenStop, (event, id: unknown) => {
       if (this.owns(event, id) || (this.isWindow(event, 'main') && isScreenSessionId(id))) this.service?.stop(id as string)
+    })
+    ipcMain.handle(IpcChannels.screenOffer, async (event, peer: unknown) => {
+      if (!this.isWindow(event, 'main') || typeof peer !== 'string' || !peer || peer.length > LIMITS.from) return { ok: false, reason: 'unsupported' }
+      await this.refreshLock()
+      return this.isWindow(event, 'main') ? this.service?.offer(peer) ?? { ok: false, reason: 'unsupported' } : { ok: false, reason: 'unsupported' }
+    })
+    ipcMain.handle(IpcChannels.screenOfferRespond, (event, id: unknown, accepted: unknown) => {
+      if (!this.owns(event, id, 'viewer') || typeof accepted !== 'boolean') return false
+      return this.service?.respondOffer(id as string, accepted) ?? false
+    })
+    ipcMain.handle(IpcChannels.screenMark, (event, id: unknown, mark: unknown) => {
+      if (!this.owns(event, id) || !isScreenMark(mark)) return false
+      this.service?.mark(id as string, mark)
+      return true
+    })
+    ipcMain.handle(IpcChannels.screenCursor, (event, id: unknown, mark: unknown) => {
+      if (!this.owns(event, id) || !mark || typeof mark !== 'object') return false
+      const c = mark as Partial<ScreenCursorMark>
+      if (typeof c.x !== 'number' || typeof c.y !== 'number' || !Number.isFinite(c.x) || !Number.isFinite(c.y) || c.x < 0 || c.x > 1 || c.y < 0 || c.y > 1) return false
+      this.service?.cursor(id as string, c.x, c.y)
+      return true
+    })
+    ipcMain.handle(IpcChannels.screenClear, (event, id: unknown) => {
+      if (!this.owns(event, id)) return false
+      this.service?.clear(id as string)
+      return true
+    })
+    ipcMain.handle(IpcChannels.screenWhiteboard, (event, id: unknown, open: unknown) => {
+      if (!this.owns(event, id, 'sharer') || typeof open !== 'boolean') return false
+      return this.setWhiteboard(id as string, open)
     })
     ipcMain.handle(IpcChannels.screenMode, (event, id: unknown, mode: unknown) =>
       this.owns(event, id, 'viewer') && isScreenMode(mode) && this.service!.setMode(id as string, mode))

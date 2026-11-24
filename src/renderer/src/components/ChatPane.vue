@@ -7,6 +7,7 @@ import { useChatStore } from '../stores/chat'
 import { useGroupsStore } from '../stores/groups'
 import { useTransfersStore } from '../stores/transfers'
 import { useDuelStore } from '../stores/duel'
+import { useActivityStore } from '../stores/activity'
 import { splitEmojiText } from '../utils/compat-emoji'
 import {
   hasClipboardText,
@@ -29,6 +30,13 @@ import {
   type TablePasteHint
 } from '../utils/table-paste'
 import { listTime } from '../utils/time'
+import {
+  loadPeerExternalNames,
+  platformLabel,
+  savePeerExternalNames,
+  type ExternalPlatform,
+  type PeerExternalNames
+} from '../utils/external-sync'
 import { formatBytes } from '../utils/format'
 import { presenceStatusLabel } from '../utils/presence-status'
 import PresenceIcon from './PresenceIcon.vue'
@@ -85,6 +93,7 @@ const chatStore = useChatStore()
 const groupsStore = useGroupsStore()
 const transfersStore = useTransfersStore()
 const duelStore = useDuelStore()
+const activityStore = useActivityStore()
 transfersStore.init()
 
 /** 只在输入区上方显示进行中的传输，不再用右侧浮动大面板。 */
@@ -105,6 +114,90 @@ function cancelInlineTransfer(transferId: string, transport: string | undefined)
 }
 
 const draft = ref('')
+const peerExternalWechat = ref('')
+const peerExternalDingtalk = ref('')
+const externalSendWechat = ref(false)
+const externalSendDingtalk = ref(false)
+const externalSyncBusy = ref(false)
+const externalSyncFeedback = ref('')
+const wechatExternalInput = ref<HTMLInputElement | null>(null)
+const dingtalkExternalInput = ref<HTMLInputElement | null>(null)
+const peerExternalNames = computed<PeerExternalNames>(() => ({
+  wechat: peerExternalWechat.value.trim(),
+  dingtalk: peerExternalDingtalk.value.trim()
+}))
+
+function loadPeerExternal(): void {
+  const current = peer.value
+  const names = current ? loadPeerExternalNames(current.nodeId) : { wechat: '', dingtalk: '' }
+  peerExternalWechat.value = names.wechat
+  peerExternalDingtalk.value = names.dingtalk
+  externalSendWechat.value = false
+  externalSendDingtalk.value = false
+  externalSyncFeedback.value = ''
+}
+
+function persistPeerExternalNames(): void {
+  const current = peer.value
+  if (!current) return
+  savePeerExternalNames(current.nodeId, peerExternalNames.value)
+  if (!peerExternalNames.value.wechat) externalSendWechat.value = false
+  if (!peerExternalNames.value.dingtalk) externalSendDingtalk.value = false
+}
+
+function toggleExternalSend(platform: ExternalPlatform): void {
+  if (externalSyncBusy.value) return
+  const name = platform === 'wechat' ? peerExternalNames.value.wechat : peerExternalNames.value.dingtalk
+  if (!name) {
+    externalSyncFeedback.value = tr('先在资料卡填写{0}名称', { 0: platformLabel(platform) })
+    openPeerProfile()
+    void nextTick(() => {
+      const input = platform === 'wechat' ? wechatExternalInput.value : dingtalkExternalInput.value
+      input?.focus()
+    })
+    return
+  }
+  externalSyncFeedback.value = ''
+  if (platform === 'wechat') externalSendWechat.value = !externalSendWechat.value
+  else externalSendDingtalk.value = !externalSendDingtalk.value
+}
+
+async function syncExternal(text: string): Promise<void> {
+  if (!text || externalSyncBusy.value) return
+  const targets: Array<{ platform: ExternalPlatform; nickname: string }> = []
+  if (externalSendWechat.value && peerExternalNames.value.wechat) {
+    targets.push({ platform: 'wechat', nickname: peerExternalNames.value.wechat })
+  }
+  if (externalSendDingtalk.value && peerExternalNames.value.dingtalk) {
+    targets.push({ platform: 'dingtalk', nickname: peerExternalNames.value.dingtalk })
+  }
+  if (!targets.length) return
+  externalSyncBusy.value = true
+  externalSyncFeedback.value = ''
+  const errors: string[] = []
+  activityStore.begin('external', tr('正在同步消息'), targets.map((item) => platformLabel(item.platform)).join(' / '))
+  try {
+    for (const [index, target] of targets.entries()) {
+      activityStore.update('external', tr('正在同步消息'), `${platformLabel(target.platform)} · ${tr('请稍候…')}`, (index / targets.length) * 100)
+      try {
+        const result = await window.pantry.externalSyncSend(target.platform, target.nickname, text)
+        if (!result.ok) errors.push(`${platformLabel(target.platform)}：${result.error || tr('同步失败')}`)
+      } catch {
+        errors.push(`${platformLabel(target.platform)}：${tr('同步失败')}`)
+      }
+    }
+    activityStore.update('external', tr('正在同步消息'), tr('完成'), 100)
+    externalSyncFeedback.value = errors.length
+      ? errors.join('；')
+      : tr('已同步到 {0}', { 0: targets.map((item) => platformLabel(item.platform)).join(' / ') })
+  } finally {
+    externalSyncBusy.value = false
+    externalSendWechat.value = false
+    externalSendDingtalk.value = false
+    window.setTimeout(() => activityStore.end(), 600)
+  }
+}
+
 const attachments = usePendingAttachments()
 const { items: pendingAttachments, busy: attachmentsSending, failed: attachmentsFailed } = attachments
 const sendDisabled = computed(() => attachmentsSending.value || overLimit.value || !canSend.value ||
@@ -130,6 +223,17 @@ const screenDisabledReason = computed(() => {
   if (screenState.value && screenState.value.phase !== 'ended' && screenState.value.peerId !== peer.value?.nodeId) return tr('请先结束当前屏幕协助')
   return ''
 })
+function offerScreen(): void {
+  if (!peer.value || screenRequestBusy.value) return
+  screenRequestBusy.value = true
+  screenFeedback.value = ''
+  void window.pantry.offerScreen(peer.value.nodeId).then(result => {
+    if (!result.ok) screenFeedback.value = result.reason === 'rate-limited' ? tr('请求过于频繁，请稍后再试') : tr('暂时无法发起屏幕共享，请检查双方状态')
+    else screenFeedback.value = tr('已向对方发送屏幕共享邀请')
+  }).catch(() => { screenFeedback.value = tr('暂时无法发起屏幕共享，请检查双方状态') })
+    .finally(() => { screenRequestBusy.value = false })
+}
+
 function requestScreen(): void {
   if (screenDisabledReason.value || !peer.value || screenRequestBusy.value) return
   if (screenState.value?.phase !== 'ended' && screenState.value?.peerId === peer.value.nodeId) {
@@ -365,6 +469,7 @@ const peerName = computed(() => {
   if (isGroup.value) return group.value?.name ?? tr('讨论组')
   return peer.value ? peer.value.remark || peer.value.nick : tr('未知节点')
 })
+watch(() => peer.value?.nodeId, () => loadPeerExternal(), { immediate: true })
 const peerIp = computed(() => peer.value?.ip ?? '')
 const peerOnline = computed(() => peer.value?.online ?? false)
 const peerAway = computed(() => peer.value?.online === true && peer.value?.away === true)
@@ -900,6 +1005,7 @@ function openPeerProfile(): void {
   showEmoji.value = false
   closeHistorySearch()
   peerProfileRemark.value = current.remark
+  loadPeerExternal()
   peerProfileSaved.value = false
   showPeerProfile.value = true
 }
@@ -1012,6 +1118,7 @@ async function savePeerProfileRemark(): Promise<void> {
   const current = peer.value
   if (!current || peerProfileSaving.value) return
   const next = peerProfileRemark.value.trim()
+  persistPeerExternalNames()
   peerProfileSaving.value = true
   try {
     await window.pantry.setPeerRemark(current.nodeId, next)
@@ -1256,6 +1363,7 @@ async function send(): Promise<void> {
     try {
       const ok = await chatStore.send(text, mentions, id)
       if (!ok) restore()
+      else if (text) void syncExternal(text)
       return ok
     } catch (error) { restore(); throw error }
   } : undefined)
@@ -2564,6 +2672,34 @@ async function onDrop(event: DragEvent): Promise<void> {
               @keydown.enter="savePeerProfileRemark"
             />
           </label>
+          <div class="profile-external">
+            <span class="profile-external-title">{{ tr('同步到外部聊天') }}</span>
+            <label class="profile-remark">
+              <span>{{ tr('微信名称') }}</span>
+              <input
+                ref="wechatExternalInput"
+                v-model="peerExternalWechat"
+                maxlength="80"
+                :placeholder="tr('微信聊天标题里的名字')"
+                @blur="persistPeerExternalNames"
+                @keydown.enter="savePeerProfileRemark"
+              />
+            </label>
+            <label class="profile-remark">
+              <span>{{ tr('钉钉名称') }}</span>
+              <input
+                ref="dingtalkExternalInput"
+                v-model="peerExternalDingtalk"
+                maxlength="80"
+                :placeholder="tr('钉钉聊天标题里的名字')"
+                @blur="persistPeerExternalNames"
+                @keydown.enter="savePeerProfileRemark"
+              />
+            </label>
+            <p class="profile-external-hint">
+              {{ tr('留空表示不同步；发送前会校验聊天标题包含这里填写的名字。') }}
+            </p>
+          </div>
           <div class="profile-actions">
             <span class="profile-save-state">{{ peerProfileSaved ? tr('已保存') : '' }}</span>
             <button
@@ -2572,7 +2708,7 @@ async function onDrop(event: DragEvent): Promise<void> {
               :disabled="peerProfileSaving"
               @click="savePeerProfileRemark"
             >
-              {{ peerProfileSaving ? tr('保存中') : tr('保存备注') }}
+              {{ peerProfileSaving ? tr('保存中') : tr('保存') }}
             </button>
           </div>
         </section>
@@ -2589,6 +2725,9 @@ async function onDrop(event: DragEvent): Promise<void> {
       </template>
       <span v-if="isGroup" class="state">{{ tr('{0} 人', { 0: group?.members.length ?? 0 }) }}</span>
       <span class="head-spacer"></span>
+      <button v-if="!isGroup && peer?.caps.includes(CAPS.remoteView)" class="head-btn"
+        :disabled="!!screenDisabledReason || screenRequestBusy" :title="screenDisabledReason || tr('分享我的屏幕')" :aria-label="screenDisabledReason || tr('分享我的屏幕')"
+        @click="offerScreen"><PantryIcon name="external" :size="22" /></button>
       <button v-if="!isGroup && peer?.caps.includes(CAPS.remoteView)" class="head-btn"
         :disabled="!!screenDisabledReason" :title="screenDisabledReason || tr('查看屏幕')" :aria-label="screenDisabledReason || tr('查看屏幕')"
         @click="requestScreen"><PantryIcon name="screen" :size="24" /></button>
@@ -3148,8 +3287,29 @@ async function onDrop(event: DragEvent): Promise<void> {
           {{ tr('{0} / {1} 字节{2}', { 0: draftBytes, 1: TEXT_TCP_LIMIT, 2: overLimit ? tr('（文本过长）') : overUdpLimit ? tr('（将通过 TCP 发送）') : '' }) }}
         </span>
         <span v-if="canSend" id="composer-send-hint" class="send-hint">{{ sendKeyHint }}</span>
+        <div v-if="!isGroup && peer" class="external-send-targets" :aria-label="tr('同步到外部聊天')">
+          <button
+            type="button"
+            class="external-send-target wechat"
+            :class="{ active: externalSendWechat, ready: !!peerExternalNames.wechat }"
+            :aria-pressed="externalSendWechat"
+            :title="peerExternalNames.wechat ? tr('同时发到微信：{0}', { 0: peerExternalNames.wechat }) : tr('点开资料卡填写微信名称')"
+            :disabled="externalSyncBusy"
+            @click="toggleExternalSend('wechat')"
+          >微信</button>
+          <button
+            type="button"
+            class="external-send-target dingtalk"
+            :class="{ active: externalSendDingtalk, ready: !!peerExternalNames.dingtalk }"
+            :aria-pressed="externalSendDingtalk"
+            :title="peerExternalNames.dingtalk ? tr('同时发到钉钉：{0}', { 0: peerExternalNames.dingtalk }) : tr('点开资料卡填写钉钉名称')"
+            :disabled="externalSyncBusy"
+            @click="toggleExternalSend('dingtalk')"
+          >钉钉</button>
+        </div>
         <button class="send" :disabled="sendDisabled" @click="send">{{ attachmentsSending ? tr('正在发送…') : pendingAttachments.length ? tr('发送（{0}）', { 0: pendingAttachments.length }) : tr('发送') }}</button>
       </div>
+      <p v-if="externalSyncFeedback" class="external-send-feedback" role="status">{{ externalSyncFeedback }}</p>
     </footer>
     <NudgeEffect ref="nudgeFx" />
     <Teleport to="body">
@@ -4363,6 +4523,28 @@ async function onDrop(event: DragEvent): Promise<void> {
   opacity: 0.55;
   cursor: default;
 }
+.profile-external {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.profile-external-title {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.profile-external .profile-remark {
+  padding-top: 0;
+  border-top: 0;
+}
+.profile-external-hint {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.45;
+}
 .state {
   font-size: 12px;
   color: var(--text-3);
@@ -4769,6 +4951,57 @@ async function onDrop(event: DragEvent): Promise<void> {
 .inline-transfer-cancel:hover {
   background: var(--line);
   color: var(--text-1);
+}
+.external-send-targets {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.external-send-target {
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--material-panel);
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+.external-send-target:not(.ready) {
+  border-style: dashed;
+  color: var(--text-placeholder);
+}
+.external-send-target.ready {
+  color: var(--text-2);
+}
+.external-send-target:hover:not(:disabled) {
+  border-color: rgba(var(--primary-rgb), 0.4);
+  color: var(--text-1);
+}
+.external-send-target.wechat.active {
+  border-color: #07c160;
+  background: #07c160;
+  color: #fff;
+}
+.external-send-target.dingtalk.active {
+  border-color: #1677ff;
+  background: #1677ff;
+  color: #fff;
+}
+.external-send-target:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.external-send-feedback {
+  margin: 5px 0 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: right;
 }
 .input-area {
   flex: 0 0 auto;

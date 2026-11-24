@@ -7,7 +7,8 @@ const DEFAULT_MAX_BOOTSTRAP_BYTES = 200 * 1024
 const DEFAULT_ROOT_BUDGETS = {
   // 会话背景水印改用应用图标 WebP（明暗双版，构建期内联进公共 CSS），闭包增加约 4 KiB；
   // 叠加 Iris 2.0 的公共 token 与背景规则，非主窗入口闭包整体抬升，按实测现值上调。
-  'RemoteViewApp.vue': { js: 128 * 1024, css: 22 * 1024 },
+  // 屏幕协作白板工具栏、批注画布和邀请状态复用 RemoteViewApp 静态入口，新增约 1.1 KiB CSS。
+  'RemoteViewApp.vue': { js: 128 * 1024, css: 24 * 1024 },
   // 主窗（决议 #284）：文件柜进主窗后带来 NSelect 与两块视图，静态闭包较 v0.49 抬了约 150 KiB。
   // 不改用动态 import——App 内再套动态 import 会让 Rollup 把 App 的 facade 并进匿名共享块，
   // manifest 里就没有 src/App.vue 这个动态入口了，四入口契约（决议 #210）随之失效。
@@ -28,7 +29,9 @@ const DEFAULT_ROOT_BUDGETS = {
   // 状态牌（头像菜单 + 状态徽标 + 通讯录/聊天头部状态色）新增约 3.5 KiB CSS，按实测现值上调至 200 KiB。
   // 高速传输（闪电菜单 + 接收确认 + 进度坞）新增约 3.7 KiB CSS，按实测现值上调至 208 KiB。
   // 锁屏人脸识别入口与摄像头预览样式静态进主窗，按实测现值上调至 212 KiB。
-  'App.vue': { js: 800 * 1024, css: 212 * 1024 },
+  // 录屏页（来源选择、录制控制、最近录像）静态进入主窗，新增约 10 KiB JS。
+  // 全局更新/同步进度浮层（阳鸽 icon 轨道与进度条）新增约 2 KiB CSS。
+  'App.vue': { js: 820 * 1024, css: 214 * 1024 },
   // 决议 #327：主题色/背景选择行与跟随目标下拉新增约 2 KiB CSS。
   // 弹窗 8% 圆角（设置窗透明衬距 + 主题三段控件）新增约 1.3 KiB CSS。
   // 锁屏密码设置面板与色卡换行新增约 1.3 KiB CSS，按实测现值上调至 52 KiB。

@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.13.0-3D8B6B?style=flat-square" alt="Version 1.13.0" />
+    <img src="https://img.shields.io/badge/version-1.14.1-3D8B6B?style=flat-square" alt="Version 1.14.1" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -50,7 +50,7 @@
 
 Start YangGe on computers connected to the same local network and they discover each other automatically. Open a peer to chat, transfer files, browse shared folders, or challenge them to a quick duel. No cloud account, central server, telemetry, or Internet access is involved. YangGe is designed for corporate intranets, isolated networks, and laboratories where external connectivity is limited or prohibited.
 
-> **1.13.0 status**: The Pi workspace saves a session per project, so quitting and reopening YangGe restores the last project, transcript, and model context. The lock screen also supports local face unlock, enrolled in Settings; model and thinking controls live under the composer, and the game center lives in Settings.
+> **1.13.1 status**: Per-contact WeChat/DingTalk mirroring is now available. Open a contact's profile to set the external chat names, then use the WeChat/DingTalk buttons beside Send. The app searches the external chat and verifies its title before sending; mismatches are cancelled. Only plain text is mirrored.
 
 ## Recent updates (v1.13.0)
 
@@ -253,6 +253,7 @@ Moving a file or sending a short message inside an office network should be effo
 - **AI group summary (optional)** — right-click in a group to summarize today's messages into key points, shown locally only and never posted to the group. Pairs with the AI avatar.
 - **Built-in screenshot utility** — One-key global shortcut capture; rectangular selection, pencil, arrows, mosaic, and in-place single-line text annotations; includes a magnifier and coordinate/color inspector; compatible with Linux Wayland and X11 environments.
 - **View-only screen assistance** — Request from a private chat; the peer consents and selects a screen each time. An independent viewer provides Auto and 3/5/10 fps modes with immediate stop. Plaintext LAN transport; local loopback and synthetic Electron capture are validated, while physical-screen permissions and target performance remain pending. See [technical boundaries](docs/en/tech-design.md#remote-view).
+- **Screen recorder tool** — screen/window, microphone, 1080p/720p/native, 30/60 fps, pause; stops into MP4 with a recent-recordings list.
 - **Local history & full-text search** — Powered by SQLite WAL mode and FTS full-text index; quickly search contacts, groups, and message history globally or filter within a specific chat; supports local backup export and device migration.
 - **Lock screen & what's new** — Optional 6-digit lock screen with a minimal morning background; a dove follows the active PIN slot and returns to the icon after six digits; the PIN is stored only as a salted hash. After an update, the first visit summarizes new features and known bug fixes for the current version.
 - **Bilingual interface switching** — Native support for Simplified Chinese and English; switch instantly across all active windows via Settings → General → Language; fresh installations initialize automatically based on system locale.

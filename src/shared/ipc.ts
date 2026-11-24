@@ -7,7 +7,10 @@ import type { NudgeStyle, Platform, PresenceStatus, ShareDenyReason, ShareEntry,
 import type { WorkTaskAssignmentState, WorkTaskDeliveryState, WorkTaskStatus } from './work-task'
 import type { PkGame, PkRefView } from './pk'
 import type { DuelAction, DuelCommandResult, DuelStateEvent, DuelView } from './duel'
-import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult } from './remote-view'
+import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult, ScreenMark, ScreenCursorMark } from './remote-view'
+export interface RecordingSource { id: string; name: string; thumbnail: string; appIcon: string }
+export interface RecordingStart { id: string; path: string }
+export interface RecordingView { name: string; path: string; size: number; mtime: number; format: 'mp4' | 'webm' }
 
 export const IpcChannels = {
   diagnosticsExport: 'diagnostics:export',
@@ -15,6 +18,8 @@ export const IpcChannels = {
   diagnosticsReveal: 'diagnostics:reveal',
   diagnosticsError: 'diagnostics:error',
   screenRequest: 'screen:request',
+  screenOffer: 'screen:offer',
+  screenOfferRespond: 'screen:offer-respond',
   screenSources: 'screen:sources',
   screenRespond: 'screen:respond',
   screenReady: 'screen:ready',
@@ -25,6 +30,18 @@ export const IpcChannels = {
   screenFrame: 'screen:frame',
   screenConsumed: 'screen:consumed',
   screenMode: 'screen:set-mode',
+  screenMark: 'screen:mark',
+  screenCursor: 'screen:cursor',
+  screenClear: 'screen:clear',
+  screenWhiteboard: 'screen:whiteboard',
+  recordSources: 'record:sources',
+  recordStart: 'record:start',
+  recordChunk: 'record:chunk',
+  recordFinish: 'record:finish',
+  recordList: 'record:list',
+  recordOpen: 'record:open',
+  recordReveal: 'record:reveal',
+  recordDelete: 'record:delete',
   appInfo: 'app:info',
   appOpenUrl: 'app:open-url',
   netState: 'net:get-state',
@@ -188,16 +205,24 @@ export const IpcChannels = {
   reminderAdd: 'reminder:add',
   /** Pi 编程：独立于旧 ACP Agent，直接控制 pi --mode rpc 子进程。 */
   piPickProject: 'pi:pick-project',
+  piPickFiles: 'pi:pick-files',
+  piPickImages: 'pi:pick-images',
   piStart: 'pi:start',
   piStop: 'pi:stop',
   piPrompt: 'pi:prompt',
+  piFollowUp: 'pi:follow-up',
   piAbort: 'pi:abort',
+  piGetState: 'pi:get-state',
+  piListSessions: 'pi:list-sessions',
+  piNewSession: 'pi:new-session',
+  piSwitchSession: 'pi:switch-session',
   piSetModel: 'pi:set-model',
   piSetThinking: 'pi:set-thinking',
   piMagpieModels: 'pi:magpie-models',
   piConfigScan: 'pi:config-scan',
   piRuntimeStatus: 'pi:runtime-status',
   piRuntimeInstall: 'pi:runtime-install',
+  externalSyncSend: 'external:sync-send',
   /** ACP Agent：本机 CLI 扫描、会话、提示、取消与权限应答 */
   agentList: 'agent:list',
   agentProfileUpdate: 'agent:profile-update',
@@ -249,6 +274,9 @@ export const IpcEvents = {
   screenState: 'screen:state',
   screenSample: 'screen:sample',
   screenImage: 'screen:image',
+  screenAnnotation: 'screen:annotation',
+  screenCursor: 'screen:cursor-in',
+  screenCleared: 'screen:cleared',
   peersUpdated: 'peers:updated',
   netState: 'net:state',
   msgNew: 'msg:new',
@@ -402,6 +430,19 @@ export interface PiModelView {
   provider: string
   id: string
   name: string
+  /** Pi 模型声明的上下文窗口；未知时缺省。 */
+  contextWindow?: number
+}
+
+export interface PiUsageView {
+  input: number
+  output: number
+  cacheRead: number
+  cacheWrite: number
+  totalTokens: number
+  contextWindow: number
+  /** provider 报告的累计费用（美元）；未知时缺省。 */
+  cost?: number
 }
 
 /** Pi 模型路由配置：Pi 默认、本机 Magpie，或用户自定义 OpenAI/Anthropic 兼容端点。 */
@@ -428,6 +469,11 @@ export interface PiConfigSuggestion {
   router: PiRouterView
 }
 
+export interface ExternalSyncResult {
+  ok: boolean
+  error?: string
+}
+
 export interface PiRuntimeStatus {
   found: boolean
   command: string
@@ -441,10 +487,35 @@ export interface PiStartInput {
   router: PiRouterView
 }
 
+/** 图片以 base64 通过 Pi RPC 发送；只在本机内存和本次请求中传递。 */
+export interface PiImageAttachment {
+  name: string
+  mimeType: string
+  data: string
+}
+
 export type PiHistoryEntry =
   | { kind: 'user'; text: string }
   | { kind: 'assistant'; text: string }
-  | { kind: 'tool'; toolCallId: string; toolName: string; args: string; state: 'done' | 'error' }
+  | { kind: 'tool'; toolCallId: string; toolName: string; args: string; result?: string; durationMs?: number; state: 'done' | 'error' }
+  | { kind: 'thinking'; text: string }
+
+/** Pi 会话文件；由主进程从真实 session JSONL 读取。 */
+export interface PiSessionView {
+  id: string
+  file: string
+  createdAt: number
+  title: string
+}
+
+/** 项目根目录下的真实文件/目录，用于右侧详情面板。 */
+export interface PiProjectFileView {
+  name: string
+  path: string
+  size: number
+  modifiedAt: number
+  isDirectory: boolean
+}
 
 export interface PiStateView {
   projectPath: string
@@ -454,7 +525,13 @@ export interface PiStateView {
   thinkingLevels: string[]
   /** 当前 Pi 会话的活动分支；随项目会话文件持久化。 */
   history: PiHistoryEntry[]
+  /** 最近一次 provider usage；上下文进度按 totalTokens/contextWindow 展示。 */
+  usage?: PiUsageView
   running: boolean
+  /** 当前活动会话；新会话/切换会话后更新。 */
+  session?: PiSessionView | null
+  /** 项目根目录文件快照；不递归、不读取文件内容。 */
+  files?: PiProjectFileView[]
 }
 
 export type PiStartResult =
@@ -464,8 +541,12 @@ export type PiStartResult =
 export type PiEvent =
   | { type: 'assistant_delta'; delta: string }
   | { type: 'assistant_end'; text: string }
-  | { type: 'tool_start'; toolCallId: string; toolName: string; args: unknown }
-  | { type: 'tool_end'; toolCallId: string; toolName: string; isError: boolean }
+  | { type: 'thinking_start'; startedAt: number }
+  | { type: 'thinking_delta'; delta: string }
+  | { type: 'thinking_end'; text: string }
+  | { type: 'tool_start'; toolCallId: string; toolName: string; args: unknown; startedAt?: number }
+  | { type: 'tool_end'; toolCallId: string; toolName: string; isError: boolean; result?: string; durationMs?: number }
+  | { type: 'usage'; usage: PiUsageView }
   | { type: 'settled'; aborted: boolean }
   | { type: 'error'; message: string }
   | { type: 'status'; message: string }
@@ -1538,6 +1619,8 @@ export interface CaptureFailureNotice {
 /** preload 经 contextBridge 暴露到 window.pantry 的 API 形状 */
 export interface PantryApi {
   requestScreen(peerId: string, focusOnly?: boolean): Promise<ScreenRequestResult>
+  offerScreen(peerId: string): Promise<ScreenRequestResult>
+  respondScreenOffer(sessionId: string, accepted: boolean): Promise<boolean>
   getScreenSources(sessionId: string): Promise<ScreenSource[]>
   respondScreen(sessionId: string, accepted: boolean, sourceId?: string): Promise<boolean>
   screenReady(sessionId: string): Promise<boolean>
@@ -1548,9 +1631,24 @@ export interface PantryApi {
   sendScreenFrame(sessionId: string, seq: number, bytes: ArrayBuffer): Promise<boolean>
   consumeScreenFrame(sessionId: string, seq: number): Promise<boolean>
   setScreenMode(sessionId: string, mode: ScreenMode): Promise<boolean>
+  sendScreenMark(sessionId: string, mark: ScreenMark): Promise<boolean>
+  sendScreenCursor(sessionId: string, mark: ScreenCursorMark): Promise<boolean>
+  clearScreenMarks(sessionId: string): Promise<boolean>
+  setScreenWhiteboard(sessionId: string, open: boolean): Promise<boolean>
+  listRecordingSources(): Promise<RecordingSource[]>
+  startRecording(label?: string): Promise<RecordingStart | null>
+  appendRecordingChunk(id: string, bytes: ArrayBuffer): Promise<boolean>
+  finishRecording(id: string): Promise<{ ok: boolean; path?: string; bytes?: number; format?: 'mp4' | 'webm' }>
+  listRecordings(): Promise<RecordingView[]>
+  openRecording(path: string): Promise<boolean>
+  revealRecording(path: string): Promise<boolean>
+  deleteRecording(path: string): Promise<boolean>
   onScreenState(listener: (state: ScreenState) => void): () => void
   onScreenSample(listener: (sample: ScreenSample) => void): () => void
   onScreenImage(listener: (image: ScreenImage) => void): () => void
+  onScreenAnnotation(listener: (mark: ScreenMark) => void): () => void
+  onScreenCursorMark(listener: (mark: ScreenCursorMark) => void): () => void
+  onScreenCleared(listener: () => void): () => void
   exportDiagnostics(includeNetwork: boolean): Promise<DiagnosticExportResult>
   copyDiagnosticEnvironment(): Promise<boolean>
   revealDiagnostics(): Promise<boolean>
@@ -1895,16 +1993,24 @@ export interface PantryApi {
 
   // ——— Pi 编程（独立于 ACP Agent） ———
   pickPiProject(): Promise<string | null>
+  pickPiFiles(): Promise<string[] | null>
+  pickPiImages(): Promise<PiImageAttachment[] | null>
   startPi(input: PiStartInput): Promise<PiStartResult>
   stopPi(): Promise<void>
-  promptPi(text: string): Promise<PiStartResult | { ok: true; state: null }>
+  promptPi(text: string, images?: PiImageAttachment[]): Promise<PiStartResult | { ok: true; state: null }>
+  followUpPi(text: string, mode: 'steer' | 'followUp', images?: PiImageAttachment[]): Promise<PiStartResult>
   abortPi(): Promise<boolean>
+  getPiState(): Promise<PiStateView | null>
+  listPiSessions(): Promise<PiSessionView[]>
+  newPiSession(): Promise<PiStartResult>
+  switchPiSession(file: string): Promise<PiStartResult>
   setPiModel(provider: string, modelId: string): Promise<PiStartResult>
   setPiThinking(level: string): Promise<PiStartResult>
   listMagpieModels(baseUrl: string, apiKey: string): Promise<PiModelView[]>
   scanPiConfigs(): Promise<PiConfigSuggestion[]>
   getPiRuntimeStatus(): Promise<PiRuntimeStatus>
   installPiRuntime(): Promise<{ ok: boolean; error?: string; status: PiRuntimeStatus }>
+  externalSyncSend(platform: 'wechat' | 'dingtalk', nickname: string, text: string): Promise<ExternalSyncResult>
   onPiEvent(listener: (event: PiEvent) => void): () => void
 
   listAgentTasks(limit?: number): Promise<AgentTaskView[]>

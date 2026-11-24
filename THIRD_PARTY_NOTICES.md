@@ -60,3 +60,7 @@
 - 使用方式：原样复制 `classic.html` / `index.html` 及其 JS 运行时到本地游戏目录，仅增加「返回游戏中心」入口
 - 许可：GNU General Public License v2，全文见 [build/guandan/mahjong/LICENSE](build/guandan/mahjong/LICENSE)；`three.min.js` 为 MIT
 - 版权：上游作者及贡献者
+
+## FFmpeg
+
+录屏工具的 MP4 转换使用随安装包分发的 FFmpeg 可执行文件。FFmpeg 的许可证文本位于安装包的 `ffmpeg/LICENSE`，项目主页：https://ffmpeg.org/ 。

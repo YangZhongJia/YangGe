@@ -65,11 +65,15 @@ import {
   type ScanProgressView,
   type ScanRangeImportResult,
   type PiEvent,
+  type PiImageAttachment,
   type PiModelView,
   type PiConfigSuggestion,
   type PiRuntimeStatus,
+  type PiSessionView,
+  type ExternalSyncResult,
   type PiStartInput,
   type PiStartResult,
+  type PiStateView,
   type SettingsView,
   type ShareBrowseResult,
   type ShareDownloadResult,
@@ -139,6 +143,8 @@ function subscribeMainWindowShown(listener: (event: MainWindowShownEvent) => voi
 // 渲染进程一切能力的唯一入口（tech-design §2 安全基线：sandbox + contextBridge）
 const api: PantryApi = {
   requestScreen: (peerId, focusOnly = false) => ipcRenderer.invoke(IpcChannels.screenRequest, peerId, focusOnly),
+  offerScreen: peerId => ipcRenderer.invoke(IpcChannels.screenOffer, peerId),
+  respondScreenOffer: (id, accepted) => ipcRenderer.invoke(IpcChannels.screenOfferRespond, id, accepted),
   getScreenSources: id => ipcRenderer.invoke(IpcChannels.screenSources, id),
   respondScreen: (id, accepted, source) => ipcRenderer.invoke(IpcChannels.screenRespond, id, accepted, source),
   screenReady: id => ipcRenderer.invoke(IpcChannels.screenReady, id),
@@ -149,9 +155,24 @@ const api: PantryApi = {
   sendScreenFrame: (id, seq, bytes) => ipcRenderer.invoke(IpcChannels.screenFrame, id, seq, bytes),
   consumeScreenFrame: (id, seq) => ipcRenderer.invoke(IpcChannels.screenConsumed, id, seq),
   setScreenMode: (id, mode) => ipcRenderer.invoke(IpcChannels.screenMode, id, mode),
+  sendScreenMark: (id, mark) => ipcRenderer.invoke(IpcChannels.screenMark, id, mark),
+  sendScreenCursor: (id, mark) => ipcRenderer.invoke(IpcChannels.screenCursor, id, mark),
+  clearScreenMarks: id => ipcRenderer.invoke(IpcChannels.screenClear, id),
+  setScreenWhiteboard: (id, open) => ipcRenderer.invoke(IpcChannels.screenWhiteboard, id, open),
+  listRecordingSources: () => ipcRenderer.invoke(IpcChannels.recordSources),
+  startRecording: label => ipcRenderer.invoke(IpcChannels.recordStart, label),
+  appendRecordingChunk: (id, bytes) => ipcRenderer.invoke(IpcChannels.recordChunk, id, bytes),
+  finishRecording: id => ipcRenderer.invoke(IpcChannels.recordFinish, id),
+  listRecordings: () => ipcRenderer.invoke(IpcChannels.recordList),
+  openRecording: path => ipcRenderer.invoke(IpcChannels.recordOpen, path),
+  revealRecording: path => ipcRenderer.invoke(IpcChannels.recordReveal, path),
+  deleteRecording: path => ipcRenderer.invoke(IpcChannels.recordDelete, path),
   onScreenState: listener => subscribe(IpcEvents.screenState, listener),
   onScreenSample: listener => subscribe(IpcEvents.screenSample, listener),
   onScreenImage: listener => subscribe(IpcEvents.screenImage, listener),
+  onScreenAnnotation: listener => subscribe(IpcEvents.screenAnnotation, listener),
+  onScreenCursorMark: listener => subscribe(IpcEvents.screenCursor, listener),
+  onScreenCleared: listener => subscribe(IpcEvents.screenCleared, listener),
   exportDiagnostics: includeNetwork => ipcRenderer.invoke(IpcChannels.diagnosticsExport, includeNetwork),
   copyDiagnosticEnvironment: () => ipcRenderer.invoke(IpcChannels.diagnosticsCopy),
   revealDiagnostics: () => ipcRenderer.invoke(IpcChannels.diagnosticsReveal),
@@ -516,12 +537,21 @@ const api: PantryApi = {
 
   // ——— Pi 编程（独立于旧 ACP Agent） ———
   pickPiProject: (): Promise<string | null> => ipcRenderer.invoke(IpcChannels.piPickProject),
+  pickPiFiles: (): Promise<string[] | null> => ipcRenderer.invoke(IpcChannels.piPickFiles),
+  pickPiImages: (): Promise<PiImageAttachment[] | null> => ipcRenderer.invoke(IpcChannels.piPickImages),
   startPi: (input: PiStartInput): Promise<PiStartResult> =>
     ipcRenderer.invoke(IpcChannels.piStart, input),
   stopPi: (): Promise<void> => ipcRenderer.invoke(IpcChannels.piStop),
-  promptPi: (text: string): Promise<PiStartResult> =>
-    ipcRenderer.invoke(IpcChannels.piPrompt, text),
+  promptPi: (text: string, images?: PiImageAttachment[]): Promise<PiStartResult> =>
+    ipcRenderer.invoke(IpcChannels.piPrompt, text, images),
+  followUpPi: (text: string, mode: 'steer' | 'followUp', images?: PiImageAttachment[]): Promise<PiStartResult> =>
+    ipcRenderer.invoke(IpcChannels.piFollowUp, text, mode, images),
   abortPi: (): Promise<boolean> => ipcRenderer.invoke(IpcChannels.piAbort),
+  getPiState: (): Promise<PiStateView | null> => ipcRenderer.invoke(IpcChannels.piGetState),
+  listPiSessions: (): Promise<PiSessionView[]> => ipcRenderer.invoke(IpcChannels.piListSessions),
+  newPiSession: (): Promise<PiStartResult> => ipcRenderer.invoke(IpcChannels.piNewSession),
+  switchPiSession: (file: string): Promise<PiStartResult> =>
+    ipcRenderer.invoke(IpcChannels.piSwitchSession, file),
   setPiModel: (provider: string, modelId: string): Promise<PiStartResult> =>
     ipcRenderer.invoke(IpcChannels.piSetModel, provider, modelId),
   setPiThinking: (level: string): Promise<PiStartResult> =>
@@ -532,6 +562,8 @@ const api: PantryApi = {
   getPiRuntimeStatus: (): Promise<PiRuntimeStatus> => ipcRenderer.invoke(IpcChannels.piRuntimeStatus),
   installPiRuntime: (): Promise<{ ok: boolean; error?: string; status: PiRuntimeStatus }> =>
     ipcRenderer.invoke(IpcChannels.piRuntimeInstall),
+  externalSyncSend: (platform: 'wechat' | 'dingtalk', nickname: string, text: string): Promise<ExternalSyncResult> =>
+    ipcRenderer.invoke(IpcChannels.externalSyncSend, platform, nickname, text),
   onPiEvent: (listener) => subscribe<PiEvent>(IpcEvents.piEvent, listener),
 
   listAgentTasks: (limit?: number): Promise<AgentTaskView[]> =>

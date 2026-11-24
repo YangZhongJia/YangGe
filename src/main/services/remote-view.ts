@@ -7,7 +7,7 @@ import {
   SCREEN_TERMINAL_TTL_MS, SCREEN_TERMINAL_MAX,
   type ScreenPayload, type ScreenOpenFrame, type TcpFrame, type ScreenEndReason, type ScreenRejectReason
 } from '../../shared/protocol'
-import type { ScreenAvailability, ScreenMode, ScreenState, ScreenRequestResult } from '../../shared/remote-view'
+import type { ScreenAvailability, ScreenMode, ScreenState, ScreenRequestResult, ScreenMark } from '../../shared/remote-view'
 import { createScreenSender, ScreenReceiver, type ScreenSender } from '../net/screen-stream'
 
 export interface ScreenPeer { ip: string; tcpPort: number; online: boolean; name: string; caps: string[] }
@@ -60,6 +60,67 @@ export class RemoteViewService extends EventEmitter {
     return { ok: true }
   }
 
+  /** 主动把自己的屏幕分享给对端：先邀请，对端接受后再选屏/采集。 */
+  offer(peerId: string): ScreenRequestResult {
+    const active = this.active()
+    if (active) {
+      if (active.peerId === peerId) { this.emit('focus'); return { ok: true } }
+      return { ok: false, reason: 'busy' }
+    }
+    const peer = this.deps.peer(peerId)
+    if (!peer?.online) return { ok: false, reason: 'offline' }
+    if (!this.deps.available().share || !peer.caps.includes(CAPS.remoteView)) return { ok: false, reason: 'unsupported' }
+    if (!this.allow(this.outgoingRate, peerId)) return { ok: false, reason: 'rate-limited' }
+    const sessionId = randomUUID()
+    this.begin(peerId, peer, sessionId, 'sharer')
+    if (!this.state) return { ok: false, reason: 'unsupported' }
+    this.state.phase = 'offering'
+    this.state.offer = true
+    this.publish(true)
+    this.phase('offering', SCREEN_REQUEST_TIMEOUT_MS)
+    void this.send(peerId, { op: 'offer', sessionId }).then(ok => {
+      if (!ok && this.matches(sessionId) && this.state?.phase === 'offering') this.stop(sessionId, 'disconnected')
+    })
+    return { ok: true }
+  }
+
+  /** 查看方接受/拒绝主动共享邀请。接受后等待共享方选屏并发送 token。 */
+  respondOffer(sessionId: string, accept: boolean): boolean {
+    const s = this.active()
+    if (!s || s.sessionId !== sessionId || s.role !== 'viewer' || s.phase !== 'invited') return false
+    if (!accept) {
+      void this.send(s.peerId, { op: 'offer-reject', sessionId, reason: 'declined' }, true)
+      this.finish('declined')
+      return true
+    }
+    if (!this.deps.available().view || !this.peerValid()) return false
+    s.phase = 'requesting'
+    this.publish(true)
+    this.phase('requesting', SCREEN_REQUEST_TIMEOUT_MS)
+    void this.send(s.peerId, { op: 'offer-accept', sessionId }).then(ok => {
+      if (!ok && this.matches(sessionId) && this.state?.phase === 'requesting') this.stop(sessionId, 'disconnected')
+    })
+    return true
+  }
+
+  mark(sessionId: string, mark: ScreenMark): void {
+    const s = this.active()
+    if (!s || s.sessionId !== sessionId || s.phase !== 'active') return
+    void this.send(s.peerId, { op: 'mark', sessionId, mark })
+  }
+
+  cursor(sessionId: string, x: number, y: number): void {
+    const s = this.active()
+    if (!s || s.sessionId !== sessionId || s.phase !== 'active') return
+    void this.send(s.peerId, { op: 'cursor', sessionId, x, y }, true)
+  }
+
+  clear(sessionId: string): void {
+    const s = this.active()
+    if (!s || s.sessionId !== sessionId || s.phase !== 'active') return
+    void this.send(s.peerId, { op: 'clear', sessionId })
+  }
+
   receive(peerId: string, ip: string, payload: ScreenPayload): void {
     const peer = this.deps.peer(peerId)
     if (!peer || ip.replace(/^::ffff:/, '') !== peer.ip || peerId === this.deps.selfId || !peer.caps.includes(CAPS.remoteView)) return
@@ -67,6 +128,37 @@ export class RemoteViewService extends EventEmitter {
     this.prune()
     const current = this.active()
     const matching = current?.sessionId === sessionId && current.peerId === peerId && current.peerIp === peer.ip
+    if (payload.op === 'offer') {
+      if (matching || this.terminal.has(`${peerId}|${sessionId}`)) return
+      if (!this.allow(this.incomingRate, peerId)) return
+      const reason = current ? 'busy' : !peer.online || !this.deps.available().view ? 'unsupported' : null
+      if (reason) {
+        this.remember(peerId, sessionId)
+        void this.send(peerId, { op: 'offer-reject', sessionId, reason })
+        return
+      }
+      this.begin(peerId, peer, sessionId, 'viewer')
+      if (this.state) { this.state.phase = 'invited'; this.state.offer = true; this.publish(true); this.phase('invited', SCREEN_REQUEST_TIMEOUT_MS) }
+      return
+    }
+    if (payload.op === 'offer-accept') {
+      if (matching && current?.role === 'sharer' && current.phase === 'offering') {
+        this.phase('awaiting-consent', SCREEN_REQUEST_TIMEOUT_MS)
+      }
+      return
+    }
+    if (payload.op === 'offer-reject') {
+      if (matching && current?.role === 'sharer' && current.phase === 'offering') this.finish(payload.reason)
+      return
+    }
+    if (payload.op === 'mark' || payload.op === 'cursor' || payload.op === 'clear') {
+      if (matching && current?.phase === 'active') {
+        if (payload.op === 'mark') this.emit('annotation', payload.mark)
+        else if (payload.op === 'cursor') this.emit('cursor', { x: payload.x, y: payload.y })
+        else this.emit('cleared')
+      }
+      return
+    }
     if (payload.op === 'request') {
       if (matching || this.terminal.has(`${peerId}|${sessionId}`)) return
       if (!this.allow(this.incomingRate, peerId)) return

@@ -3,7 +3,7 @@
 // Keep these navigation glyphs separate from the smaller in-content icon family.
 withDefaults(
   defineProps<{
-    name: 'chat' | 'contacts' | 'cabinet' | 'settings' | 'agent' | 'tasks' | 'ai'
+    name: 'chat' | 'contacts' | 'cabinet' | 'settings' | 'agent' | 'tasks' | 'ai' | 'record'
     size?: number
   }>(),
   { size: 28 }
@@ -58,6 +58,13 @@ withDefaults(
       <path d="M9 13.4h2.4" />
       <path d="M15 9v6.2" />
       <path d="M19.5 10.5H21M19.5 13.5H21M3 10.5h1.5M3 13.5h1.5" />
+    </g>
+    <!-- lucide: monitor-play; recording tool. -->
+    <g v-else-if="name === 'record'">
+      <rect x="3" y="5" width="13" height="14" rx="2" />
+      <path d="m16 10 5-3v10l-5-3" />
+      <path d="M8 9.5v5" />
+      <path d="M10.5 12 8 9.5M10.5 12 8 14.5" />
     </g>
     <!-- lucide: list-checks; local geometry for the task records entry. -->
     <g v-else-if="name === 'tasks'">

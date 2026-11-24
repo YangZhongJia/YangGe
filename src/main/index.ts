@@ -2,6 +2,8 @@ import { AiReplier, buildPolishMessages, callChatCompletion, isPolishMode } from
 import { createFastTransfer, type FastTransfer } from './services/fast-transfer'
 import { listMagpieModels, normalizeRouter, PiService, resolvePiCommand } from './services/pi/pi-service'
 import { scanPiConfigs } from './services/pi/pi-config-scan'
+import { ExternalSyncService, externalSyncScriptPath } from './services/external-sync'
+import { RecordingService } from './services/recordings'
 import { killProcessTree, spawnAgentProcess } from './services/agent/agent-process'
 import { FaceService } from './services/face'
 import { normalizeAi, normalizeClipboardFollow } from './store/app-state'
@@ -94,9 +96,12 @@ import {
   type PeerCleanupCandidate,
   type PeerView,
   type PiConfigSuggestion,
+  type PiImageAttachment,
   type PiRuntimeStatus,
   type PiStartInput,
   type PiStartResult,
+  type PiSessionView,
+  type PiStateView,
   type ProfileSubmit,
   type ScanProgressView,
   type ScanRangeImportResult,
@@ -1006,6 +1011,8 @@ if (!gotLock) {
 
   async function requestUpdatePackage(): Promise<boolean> {
     if (!appState || !messenger) return false
+    // 狂点“同步更新”不能重复发起下载：已有待接收授权直接拒绝。
+    if (updateRequestGate.hasPending()) return false
     const src = currentUpdateSource()
     if (!src) return false
     const arch = currentRuntimeArch()
@@ -1040,6 +1047,8 @@ if (!gotLock) {
     if (!appState) return
     const version = updatePackageVersionFromName(basename(path))
     if (!version || compareSemver(version, appState.profile.ver) <= 0) return
+    const latest = currentUpdateSource()
+    if (latest && compareSemver(latest.version, version) > 0) return
     readyUpdate = { version, path }
     mainWindow?.webContents.send(IpcEvents.updatePackageReady, { version })
   }
@@ -1048,6 +1057,11 @@ if (!gotLock) {
   function installReadyUpdate(): boolean {
     const ready = readyUpdate
     if (!ready) return false
+    const latest = currentUpdateSource()
+    if (latest && compareSemver(latest.version, ready.version) > 0) {
+      readyUpdate = null
+      return false
+    }
     try {
       const child = spawn(ready.path, ['/S'], { detached: true, stdio: 'ignore', cwd: dirname(ready.path) })
       child.unref()
@@ -2484,6 +2498,49 @@ if (!gotLock) {
     return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]
   })
 
+  ipcMain.handle(IpcChannels.piPickFiles, async (): Promise<string[] | null> => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: tr('选择要引用给 Pi 的文件'),
+      properties: ['openFile', 'multiSelections']
+    })
+    return result.canceled || result.filePaths.length === 0 ? null : result.filePaths
+  })
+
+  ipcMain.handle(IpcChannels.piPickImages, async (): Promise<PiImageAttachment[] | null> => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: tr('选择要发送给 Pi 的图片'),
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: tr('图片'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }]
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    const mimes: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif'
+    }
+    const images: PiImageAttachment[] = []
+    for (const path of result.filePaths.slice(0, 6)) {
+      const mimeType = mimes[extname(path).toLowerCase()]
+      if (!mimeType) continue
+      try {
+        const stats = statSync(path)
+        if (!stats.isFile() || stats.size <= 0 || stats.size > 8 * 1024 * 1024) continue
+        images.push({
+          name: basename(path),
+          mimeType,
+          data: readFileSync(path).toString('base64')
+        })
+      } catch {
+        // 单个图片读取失败时继续导入其余图片。
+      }
+    }
+    return images.length ? images : null
+  })
+
   const piRuntimeStatus = async (): Promise<PiRuntimeStatus> => {
     const command = resolvePiCommand()
     const nodeVersion = await probeVersion('node')
@@ -2535,6 +2592,62 @@ if (!gotLock) {
     }
   })
 
+  const externalSync = new ExternalSyncService(
+    externalSyncScriptPath(app.getAppPath(), process.resourcesPath, app.isPackaged)
+  )
+  const ffmpegPath = app.isPackaged
+    ? join(process.resourcesPath, 'ffmpeg', 'ffmpeg.exe')
+    : join(app.getAppPath(), 'build', 'ffmpeg', 'ffmpeg.exe')
+  const recordings = new RecordingService(() => join(app.getPath('videos'), 'YangGe Recordings'), ffmpegPath)
+  const isMainSender = (event: Electron.IpcMainInvokeEvent): boolean =>
+    Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && event.senderFrame === mainWindow.webContents.mainFrame)
+
+  ipcMain.handle(
+    IpcChannels.externalSyncSend,
+    (_event, platform: unknown, nickname: unknown, text: unknown) =>
+      externalSync.send(platform, nickname, text)
+  )
+  const setRecordingProtection = (enabled: boolean): void => {
+    // Windows 10 2004+ 的 WDA_EXCLUDEFROMCAPTURE：录屏时不把阳鸽自己录进去；
+    // 其他平台/旧系统不存在该能力时安静退化为普通窗口。
+    try { mainWindow?.setContentProtection(enabled) } catch { /* ignore unsupported platform */ }
+  }
+  ipcMain.handle(IpcChannels.recordSources, event => isMainSender(event) ? recordings.sources() : [])
+  ipcMain.handle(IpcChannels.recordStart, (event, label: unknown) => {
+    if (!isMainSender(event)) return null
+    const text = typeof label === 'string' ? label.slice(0, 80) : ''
+    const started = recordings.start(text)
+    if (started) setRecordingProtection(true)
+    return started
+  })
+  ipcMain.handle(IpcChannels.recordChunk, (event, id: unknown, bytes: unknown) => {
+    if (!isMainSender(event) || typeof id !== 'string' || !(bytes instanceof ArrayBuffer)) return false
+    return recordings.append(id, bytes)
+  })
+  ipcMain.handle(IpcChannels.recordFinish, (event, id: unknown) => {
+    if (!isMainSender(event) || typeof id !== 'string') return { ok: false }
+    setRecordingProtection(false)
+    return recordings.finish(id)
+  })
+  ipcMain.handle(IpcChannels.recordList, event => isMainSender(event) ? recordings.list() : [])
+  ipcMain.handle(IpcChannels.recordOpen, async (event, path: unknown) => {
+    if (!isMainSender(event)) return false
+    const resolved = recordings.resolve(path)
+    if (!resolved) return false
+    return (await shell.openPath(resolved)) === ''
+  })
+  ipcMain.handle(IpcChannels.recordReveal, (event, path: unknown) => {
+    if (!isMainSender(event)) return false
+    const resolved = recordings.resolve(path)
+    if (!resolved) return false
+    shell.showItemInFolder(resolved)
+    return true
+  })
+  ipcMain.handle(IpcChannels.recordDelete, (event, path: unknown) => {
+    if (!isMainSender(event)) return false
+    return recordings.delete(path)
+  })
+
   ipcMain.handle(IpcChannels.piStart, async (_event, input: unknown): Promise<PiStartResult> => {
     if (!isPiStartInput(input)) return { ok: false, error: 'Pi 启动参数不合法' }
     if (lockScreenActive) return { ok: false, error: '请先解锁再使用 AI 编程' }
@@ -2545,12 +2658,66 @@ if (!gotLock) {
     await piService?.stop()
   })
 
-  ipcMain.handle(IpcChannels.piPrompt, async (_event, text: unknown): Promise<PiStartResult> => {
+  const piImages = (value: unknown): PiImageAttachment[] => {
+    if (!Array.isArray(value)) return []
+    const images: PiImageAttachment[] = []
+    for (const item of value.slice(0, 6)) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const raw = item as Record<string, unknown>
+      if (
+        typeof raw.name !== 'string' ||
+        typeof raw.mimeType !== 'string' ||
+        !/^image\/(?:png|jpeg|webp|gif)$/i.test(raw.mimeType) ||
+        typeof raw.data !== 'string' ||
+        raw.data.length === 0 ||
+        raw.data.length > 12 * 1024 * 1024
+      ) {
+        continue
+      }
+      images.push({ name: raw.name.slice(0, 200), mimeType: raw.mimeType, data: raw.data })
+    }
+    return images
+  }
+
+  ipcMain.handle(IpcChannels.piPrompt, async (_event, text: unknown, images: unknown): Promise<PiStartResult> => {
     if (lockScreenActive) return { ok: false, error: '请先解锁再使用 AI 编程' }
     if (typeof text !== 'string' || text.length === 0 || text.length > 128 * 1024) {
       return { ok: false, error: '提示词不合法' }
     }
-    return getPiService().prompt(text)
+    return getPiService().prompt(text, piImages(images))
+  })
+
+  ipcMain.handle(
+    IpcChannels.piFollowUp,
+    async (_event, text: unknown, mode: unknown, images: unknown): Promise<PiStartResult> => {
+      if (lockScreenActive) return { ok: false, error: '请先解锁再使用 AI 编程' }
+      if (typeof text !== 'string' || text.length === 0 || text.length > 128 * 1024) {
+        return { ok: false, error: '提示词不合法' }
+      }
+      if (mode !== 'steer' && mode !== 'followUp') return { ok: false, error: '追加方式不合法' }
+      return getPiService().followUp(text, mode, piImages(images))
+    }
+  )
+
+  ipcMain.handle(IpcChannels.piGetState, async (): Promise<PiStateView | null> => {
+    if (lockScreenActive) return null
+    return piService ? piService.getStateView() : null
+  })
+
+  ipcMain.handle(IpcChannels.piListSessions, async (): Promise<PiSessionView[]> => {
+    if (lockScreenActive) return []
+    return piService ? piService.listSessions() : []
+  })
+
+  ipcMain.handle(IpcChannels.piNewSession, async (): Promise<PiStartResult> => {
+    if (lockScreenActive) return { ok: false, error: '请先解锁再使用 AI 编程' }
+    return piService ? piService.newSession() : { ok: false, error: 'Pi 尚未启动' }
+  })
+
+  ipcMain.handle(IpcChannels.piSwitchSession, async (_event, file: unknown): Promise<PiStartResult> => {
+    if (lockScreenActive) return { ok: false, error: '请先解锁再使用 AI 编程' }
+    if (typeof file !== 'string' || !file) return { ok: false, error: '会话参数不合法' }
+    return piService ? piService.switchSession(file) : { ok: false, error: 'Pi 尚未启动' }
   })
 
   ipcMain.handle(IpcChannels.piAbort, async (): Promise<boolean> => {

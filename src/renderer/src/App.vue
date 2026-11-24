@@ -13,6 +13,7 @@ import type {
 import { usePeersStore } from './stores/peers'
 import { useChatStore } from './stores/chat'
 import { useUpdateStore } from './stores/update'
+import { useActivityStore } from './stores/activity'
 import { useDuelStore } from './stores/duel'
 import PeerList from './components/PeerList.vue'
 import ConvList from './components/ConvList.vue'
@@ -44,6 +45,8 @@ import StatusBadge from './components/StatusBadge.vue'
 import PresenceIcon from './components/PresenceIcon.vue'
 import CabinetList from './components/CabinetList.vue'
 import CabinetPane from './components/CabinetPane.vue'
+import RecordPane from './components/RecordPane.vue'
+import ActivityIndicator from './components/ActivityIndicator.vue'
 import WorkTasksPane from './components/WorkTasksPane.vue'
 import { useCabinetStore } from './stores/cabinet'
 import { randomQuote } from './utils/quotes'
@@ -53,7 +56,7 @@ import { teahouseDarkThemeOverrides, teahouseLightThemeOverrides } from './ui/na
 import { accentPalette, normalizeAccent } from './utils/accents'
 import { releaseHighlightsFor, VERSION_SEEN_KEY } from './data/release-highlights'
 
-type Tab = 'chat' | 'contacts' | 'pi' | 'cabinet' | 'agent' | 'tasks'
+type Tab = 'chat' | 'contacts' | 'pi' | 'cabinet' | 'agent' | 'tasks' | 'record'
 
 // 暂时隐藏协作任务与 Agent 入口；保留页面、store 与 IPC，打开此开关即可恢复。
 const SHOW_TASK_AGENT_ENTRIES = false
@@ -147,6 +150,9 @@ function openCabinet(event?: Event): void {
 
 // 局域网自更新提示（决议 #166/#172）：发现同平台更高版本的在线源时，导航栏出现升级入口；机制说明收进问号提示。
 const updateStore = useUpdateStore()
+const activityStore = useActivityStore()
+const updateRequested = ref(false)
+let updateRequestedTimer: ReturnType<typeof setTimeout> | null = null
 const duelStore = useDuelStore()
 const showUpdatePanel = ref(false)
 const updateRequesting = ref(false)
@@ -157,17 +163,60 @@ const updateHintLabel = computed(() =>
     ? tr('内网有新版 v{0}（来自 {1}）', { 0: updateStore.available.version, 1: updateStore.available.fromName })
     : ''
 )
+// 旧版本安装包可能残留在“已就绪”状态；只有与当前最新源同版本时才允许安装，
+// 避免用户点「重启并完成更新」却反复装回 1.13.0。
+const readyUpdateMatchesAvailable = computed(() =>
+  !!updateStore.packageReady &&
+  !!updateStore.available &&
+  updateStore.packageReady.version === updateStore.available.version
+)
+function clearUpdateRequested(): void {
+  updateRequested.value = false
+  if (updateRequestedTimer) clearTimeout(updateRequestedTimer)
+  updateRequestedTimer = null
+}
+watch(() => updateStore.available?.version, () => clearUpdateRequested())
+watch(() => updateStore.packageReady?.version, (version) => { if (version) clearUpdateRequested() })
+const activityActive = computed(() => Boolean(updateRequested.value || updateStore.downloading || activityStore.kind))
+const activityKind = computed<'update' | 'external'>(() => updateRequested.value || updateStore.downloading ? 'update' : 'external')
+const activityLabel = computed(() => {
+  if (updateRequested.value || updateStore.downloading) return tr('正在更新阳鸽')
+  if (activityStore.kind === 'external') return tr('正在同步消息')
+  return ''
+})
+const activityDetail = computed(() => {
+  if (updateRequested.value || updateStore.downloading) {
+    if (updateStore.total <= 0) return tr('正在等待安装包…')
+    return tr('{0} / {1}', { 0: `${Math.round(updateStore.received / 1024 / 1024)} MB`, 1: `${Math.round(updateStore.total / 1024 / 1024)} MB` })
+  }
+  return activityStore.detail
+})
+const activityProgress = computed(() => {
+  if (!updateRequested.value && !updateStore.downloading) return null
+  return updateStore.total > 0 ? updateStore.received / updateStore.total * 100 : null
+})
 function toggleUpdatePanel(event?: Event): void {
   releaseRailFocus(event)
   showUpdatePanel.value = !showUpdatePanel.value
 }
 async function requestUpdatePackage(): Promise<void> {
-  if (updateRequesting.value) return
+  if (updateRequesting.value || updateRequested.value) return
   updateRequesting.value = true
   updateRequestMsg.value = ''
   try {
     const ok = await window.pantry.requestUpdate()
-    updateRequestMsg.value = ok ? tr('请求已发出，正在接收安装包…') : tr('请求未送达，请稍后重试。')
+    if (ok) {
+      updateRequested.value = true
+      if (updateRequestedTimer) clearTimeout(updateRequestedTimer)
+      updateRequestedTimer = setTimeout(() => {
+        updateRequested.value = false
+        updateRequestedTimer = null
+        updateRequestMsg.value = tr('接收安装包超时，请重试。')
+      }, 180_000)
+      updateRequestMsg.value = tr('请求已发出，正在接收安装包…')
+    } else {
+      updateRequestMsg.value = tr('请求未送达，请稍后重试。')
+    }
   } catch {
     updateRequestMsg.value = tr('请求更新失败，请稍后重试。')
   } finally {
@@ -181,6 +230,7 @@ async function installReadyUpdate(): Promise<void> {
   try {
     const ok = await window.pantry.installUpdate()
     if (!ok) updateRequestMsg.value = tr('安装失败，请手动运行数据目录 data/updates 里的安装包。')
+    else clearUpdateRequested()
   } catch {
     updateRequestMsg.value = tr('安装失败，请手动运行数据目录 data/updates 里的安装包。')
   } finally {
@@ -680,6 +730,18 @@ onUnmounted(() => {
         <RailNavIcon name="ai" />
       </button>
       <button
+        type="button"
+        class="rail-btn rail-hint"
+        :class="{ active: tab === 'record', 'show-hint': activeRailHint === 'record' }"
+        :data-label="tr('录屏')"
+        :aria-label="tr('录屏')"
+        @pointermove="scheduleRailHint('record')"
+        @pointerleave="hideRailHint('record')"
+        @click="activateTab('record', $event)"
+      >
+        <RailNavIcon name="record" />
+      </button>
+      <button
         v-if="SHOW_TASK_AGENT_ENTRIES"
         type="button"
         class="rail-btn rail-hint"
@@ -770,12 +832,15 @@ onUnmounted(() => {
       <div class="update-pop-ver">v{{ updateStore.available.version }}</div>
       <div class="update-pop-from">{{ tr('来自 {0}', { 0: updateStore.available.fromName }) }}</div>
       <div class="update-pop-cur">{{ tr('当前版本 v{0}', { 0: updateStore.available.currentVersion }) }}</div>
-      <p v-if="updateStore.packageReady" class="update-pop-hint" aria-live="polite">
+      <p v-if="readyUpdateMatchesAvailable" class="update-pop-hint" aria-live="polite">
         {{ tr('安装包已就绪，点击即自动安装并重启。') }}
+      </p>
+      <p v-else-if="updateStore.packageReady" class="update-pop-hint update-pop-stale" aria-live="polite">
+        {{ tr('检测到旧版安装包，请重新同步 v{0}。', { 0: updateStore.available?.version ?? '' }) }}
       </p>
       <p v-else-if="updateRequestMsg" class="update-pop-hint" aria-live="polite">{{ updateRequestMsg }}</p>
       <NButton
-        v-if="updateStore.packageReady"
+        v-if="readyUpdateMatchesAvailable"
         type="primary"
         size="small"
         :loading="updateInstalling"
@@ -792,15 +857,15 @@ onUnmounted(() => {
         size="small"
         :loading="updateRequesting"
         class="update-pop-ok"
-        :disabled="updateRequesting"
-        :aria-busy="updateRequesting"
+        :disabled="updateRequesting || updateRequested"
+        :aria-busy="updateRequesting || updateRequested"
         @click="requestUpdatePackage"
       >
-        {{ updateRequesting ? tr('请求中') : tr('同步更新') }}
+        {{ updateRequesting ? tr('请求中') : updateRequested ? tr('正在接收…') : tr('同步更新') }}
       </NButton>
     </div>
 
-    <aside v-if="tab !== 'agent' && tab !== 'tasks' && tab !== 'pi'" class="list">
+    <aside v-if="tab !== 'agent' && tab !== 'tasks' && tab !== 'pi' && tab !== 'record'" class="list">
       <div v-if="tab !== 'cabinet'" class="search-box">
         <NInput
           v-model:value="searchQuery"
@@ -840,7 +905,8 @@ onUnmounted(() => {
     </aside>
 
     <main class="content">
-      <WorkTasksPane v-if="tab === 'tasks'" />
+      <RecordPane v-if="tab === 'record'" />
+      <WorkTasksPane v-else-if="tab === 'tasks'" />
       <component :is="AgentPane" v-else-if="tab === 'agent' && AgentPane" />
       <KeepAlive>
         <component
@@ -901,6 +967,14 @@ onUnmounted(() => {
     :highlights="versionHighlights"
     :icon-url="startupIconUrl"
     @close="dismissVersionHighlights"
+  />
+  <ActivityIndicator
+    :active="activityActive && !appLocked"
+    :kind="activityKind"
+    :label="activityLabel"
+    :detail="activityDetail"
+    :progress="activityProgress"
+    :icon-url="startupIconUrl"
   />
   </NConfigProvider>
 </template>
@@ -1421,6 +1495,7 @@ onUnmounted(() => {
   font-size: 12px;
   color: var(--text-3);
 }
+.update-pop-stale { color: var(--danger); }
 .update-pop-hint {
   margin: 8px 0 10px;
   font-size: 12px;

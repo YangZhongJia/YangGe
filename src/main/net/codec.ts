@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isScreenMark } from '../../shared/remote-view'
 import {
   AVATAR_MAX_BYTES,
   isScreenSessionId,
@@ -120,10 +121,12 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
     case MSG_TYPES.screen: {
       if (!isRecord(payload) || !isScreenSessionId(payload.sessionId)) return false
       const keys = Object.keys(payload)
-      if (payload.op === 'request') return keys.length === 2
+      if (payload.op === 'request' || payload.op === 'offer' || payload.op === 'offer-accept' || payload.op === 'clear') return keys.length === 2
       if (payload.op === 'accept') return keys.length === 3 && isScreenToken(payload.token)
-      if (payload.op === 'reject') return keys.length === 3 && SCREEN_REJECT_REASONS.some(r => r === payload.reason)
+      if (payload.op === 'reject' || payload.op === 'offer-reject') return keys.length === 3 && SCREEN_REJECT_REASONS.some(r => r === payload.reason)
       if (payload.op === 'end') return keys.length === 3 && SCREEN_END_REASONS.some(r => r === payload.reason)
+      if (payload.op === 'mark') return keys.length === 3 && isScreenMark(payload.mark)
+      if (payload.op === 'cursor') return keys.length === 4 && typeof payload.x === 'number' && typeof payload.y === 'number' && Number.isFinite(payload.x) && Number.isFinite(payload.y) && payload.x >= 0 && payload.x <= 1 && payload.y >= 0 && payload.y <= 1
       return false
     }
     case MSG_TYPES.entry:

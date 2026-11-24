@@ -50,6 +50,16 @@ export class UpdateRequestGate {
   private sequence = 0
   private pending: PendingUpdateRequest | null = null
 
+  /** 已有一个等待安装包的请求时，拒绝新的同步请求，避免并发覆盖同一个安装包。 */
+  hasPending(now = Date.now()): boolean {
+    if (!this.pending) return false
+    if (now >= this.pending.expiresAt) {
+      this.pending = null
+      return false
+    }
+    return true
+  }
+
   begin(request: UpdateRequestAuthorization, now = Date.now()): number {
     const token = ++this.sequence
     this.pending = { ...request, token, expiresAt: now + UPDATE_REQUEST_TTL_MS }

@@ -1,6 +1,6 @@
-import { accessSync, constants as fsConstants, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { basename, delimiter, extname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
-import { delimiter, extname, join } from 'node:path'
 import { get as httpGet } from 'node:http'
 import { get as httpsGet } from 'node:https'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -8,11 +8,15 @@ import { createHash } from 'node:crypto'
 import type {
   PiEvent,
   PiHistoryEntry,
+  PiImageAttachment,
   PiModelView,
+  PiProjectFileView,
   PiRouterView,
+  PiSessionView,
   PiStartInput,
   PiStartResult,
-  PiStateView
+  PiStateView,
+  PiUsageView
 } from '../../../shared/ipc'
 import { JsonLineDecoder } from '../agent/acp-client'
 import { killProcessTree, spawnAgentProcess } from '../agent/agent-process'
@@ -38,7 +42,10 @@ interface PiState {
   thinkingLevel: string
   thinkingLevels: string[]
   history: PiHistoryEntry[]
+  usage?: PiUsageView
   running: boolean
+  session: PiSessionView | null
+  files: PiProjectFileView[]
 }
 
 export interface PiServiceOptions {
@@ -125,9 +132,14 @@ export class PiService {
           thinkingLevel,
           thinkingLevels,
           history: [],
-          running: true
+          running: true,
+          session: null,
+          files: []
         }
         this.state.history = await this.readHistory()
+        this.state.session = await this.readSession()
+        this.state.files = readProjectFiles(projectPath)
+        // readHistory 末尾会把最近一次 usage 写回 state（上下文进度）
         if (current) this.emit({ type: 'status', message: `已连接 ${router.name || '自定义 API'} · ${current.name || current.id}` })
         return { ok: true, state: this.view() }
       }
@@ -156,7 +168,8 @@ export class PiService {
                   models: models.map((item) => ({
                     id: item.id,
                     name: item.name || item.id,
-                    reasoning: true
+                    reasoning: true,
+                    ...(item.contextWindow ? { contextWindow: item.contextWindow } : {})
                   }))
                 }
               }
@@ -187,9 +200,14 @@ export class PiService {
           thinkingLevel,
           thinkingLevels,
           history: [],
-          running: true
+          running: true,
+          session: null,
+          files: []
         }
         this.state.history = await this.readHistory()
+        this.state.session = await this.readSession()
+        this.state.files = readProjectFiles(projectPath)
+        // readHistory 末尾会把最近一次 usage 写回 state（上下文进度）
         if (current) this.emit({ type: 'status', message: `已连接 Pi · ${current.name || current.id}` })
         return { ok: true, state: this.view() }
       }
@@ -207,9 +225,14 @@ export class PiService {
         thinkingLevel,
         thinkingLevels,
         history: [],
-        running: true
+        running: true,
+        session: null,
+        files: []
       }
       this.state.history = await this.readHistory()
+      this.state.session = await this.readSession()
+      this.state.files = readProjectFiles(projectPath)
+        // readHistory 末尾会把最近一次 usage 写回 state（上下文进度）
       if (current) this.emit({ type: 'status', message: `已连接 Pi · ${current.name || current.id}` })
       return { ok: true, state: this.view() }
     } catch (error) {
@@ -220,12 +243,15 @@ export class PiService {
     }
   }
 
-  async prompt(text: string): Promise<PiStartResult> {
+  async prompt(text: string, images: PiImageAttachment[] = []): Promise<PiStartResult> {
     if (!this.child || !this.state) return { ok: false, error: 'Pi 尚未启动' }
     const trimmed = text.trim()
     if (!trimmed) return { ok: false, error: '输入不能为空' }
     try {
-      const response = await this.request('prompt', { message: trimmed })
+      const payload: Record<string, unknown> = { message: trimmed }
+      const imageContent = toPiImages(images)
+      if (imageContent.length) payload.images = imageContent
+      const response = await this.request('prompt', payload)
       const data = response as { disposition?: string } | null
       const disposition = data?.disposition
       if (disposition === 'started' || disposition === 'queued') {
@@ -234,6 +260,141 @@ export class PiService {
       return { ok: true, state: this.view() }
     } catch (error) {
       return { ok: false, error: errorText(error) }
+    }
+  }
+
+  async followUp(
+    text: string,
+    mode: 'steer' | 'followUp',
+    images: PiImageAttachment[] = []
+  ): Promise<PiStartResult> {
+    if (!this.child || !this.state) return { ok: false, error: 'Pi 尚未启动' }
+    const trimmed = text.trim()
+    if (!trimmed) return { ok: false, error: '输入不能为空' }
+    try {
+      const payload: Record<string, unknown> = { message: trimmed }
+      const imageContent = toPiImages(images)
+      if (imageContent.length) payload.images = imageContent
+      const response = await this.request(mode === 'steer' ? 'steer' : 'follow_up', payload)
+      const data = response as { disposition?: string } | null
+      if (data?.disposition === 'started' || data?.disposition === 'queued' || mode === 'followUp') {
+        this.state.running = true
+      }
+      return { ok: true, state: this.view() }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  async getStateView(): Promise<PiStateView | null> {
+    if (!this.child || !this.state) return null
+    try {
+      await this.refreshSession()
+      return this.view()
+    } catch {
+      return this.view()
+    }
+  }
+
+  async listSessions(): Promise<PiSessionView[]> {
+    if (!this.state) return []
+    const current = this.state.session
+    const sessions = listPiSessions(this.options.userDataDir, this.state.projectPath)
+    if (current && !sessions.some((item) => item.file === current.file)) sessions.unshift(current)
+    return sessions
+  }
+
+  async newSession(): Promise<PiStartResult> {
+    if (!this.child || !this.state) return { ok: false, error: 'Pi 尚未启动' }
+    try {
+      if (await this.isStreaming()) return { ok: false, error: '请先停止当前任务，再新建会话' }
+      const response = await this.request('new_session')
+      const cancelled = (response as { cancelled?: unknown } | null)?.cancelled === true
+      if (cancelled) return { ok: false, error: 'Pi 取消了新建会话' }
+      await this.refreshSession()
+      return { ok: true, state: this.view() }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  async switchSession(file: string): Promise<PiStartResult> {
+    if (!this.child || !this.state) return { ok: false, error: 'Pi 尚未启动' }
+    try {
+      const sessionDir = resolve(join(this.options.userDataDir, 'pi-sessions'))
+      const target = resolve(file)
+      const targetKey = normalizeCwd(target)
+      const dirKey = normalizeCwd(sessionDir)
+      if (targetKey !== dirKey && !targetKey.startsWith(`${dirKey}${process.platform === 'win32' ? '\\' : '/'}`)) {
+        return { ok: false, error: '会话路径不合法' }
+      }
+      if (!existsSync(target) || !statSync(target).isFile()) return { ok: false, error: '会话文件不存在' }
+      const meta = readSessionMeta(target)
+      if (!meta || normalizeCwd(meta.cwd) !== normalizeCwd(this.state.projectPath)) {
+        return { ok: false, error: '会话不属于当前项目' }
+      }
+      if (await this.isStreaming()) return { ok: false, error: '请先停止当前任务，再切换会话' }
+      const response = await this.request('switch_session', { sessionPath: target })
+      const cancelled = (response as { cancelled?: unknown } | null)?.cancelled === true
+      if (cancelled) return { ok: false, error: 'Pi 取消了切换会话' }
+      await this.refreshSession()
+      return { ok: true, state: this.view() }
+    } catch (error) {
+      return { ok: false, error: errorText(error) }
+    }
+  }
+
+  private async isStreaming(): Promise<boolean> {
+    try {
+      const response = await this.request('get_state')
+      return (response as { isStreaming?: unknown } | null)?.isStreaming === true
+    } catch {
+      return false
+    }
+  }
+
+  private async refreshSession(): Promise<void> {
+    if (!this.state) return
+    const response = (await this.request('get_state')) as Record<string, unknown> | null
+    if (response) {
+      const model = normalizeModel(response.model)
+      if (model) this.state.currentModel = model
+      if (typeof response.thinkingLevel === 'string' && response.thinkingLevel) {
+        this.state.thinkingLevel = response.thinkingLevel
+      }
+      const sessionId = typeof response.sessionId === 'string' ? response.sessionId : ''
+      const sessionFile = typeof response.sessionFile === 'string' ? response.sessionFile : ''
+      if (sessionId || sessionFile) {
+        const previous = this.state.session
+        const sameSession = Boolean(previous && (!sessionId || previous.id === sessionId))
+        this.state.session = sessionView(
+          sessionId || previous?.id || sessionIdFor(this.state.projectPath),
+          sessionFile || previous?.file || '',
+          sameSession ? previous?.createdAt ?? 0 : 0,
+          sameSession ? previous?.title ?? '' : '新会话'
+        )
+      }
+    }
+    this.state.history = await this.readHistory()
+    this.state.session = this.state.session ?? (await this.readSession())
+    this.state.files = readProjectFiles(this.state.projectPath)
+  }
+
+  private async readSession(): Promise<PiSessionView | null> {
+    if (!this.state) return null
+    try {
+      const response = (await this.request('get_state')) as Record<string, unknown> | null
+      const id = typeof response?.sessionId === 'string' ? response.sessionId : ''
+      const file = typeof response?.sessionFile === 'string' ? response.sessionFile : ''
+      if (!id && !file) return null
+      return sessionView(
+        id || sessionIdFor(this.state.projectPath),
+        file,
+        this.state.session?.createdAt ?? 0,
+        this.state.session?.title ?? ''
+      )
+    } catch {
+      return null
     }
   }
 
@@ -387,8 +548,16 @@ export class PiService {
   private onEvent(record: Record<string, unknown>): void {
     const type = record.type
     if (type === 'message_update') {
+      const usage = usageView(record.usage, this.state?.currentModel?.contextWindow ?? 0)
+      if (usage) { if (this.state) this.state.usage = usage; this.emit({ type: 'usage', usage }) }
       const update = record.assistantMessageEvent as Record<string, unknown> | undefined
-      if (update?.type === 'text_delta' && typeof update.delta === 'string') {
+      if (update?.type === 'thinking_start') {
+        this.emit({ type: 'thinking_start', startedAt: Date.now() })
+      } else if (update?.type === 'thinking_delta' && typeof update.delta === 'string') {
+        this.emit({ type: 'thinking_delta', delta: update.delta })
+      } else if (update?.type === 'thinking_end' && typeof update.content === 'string') {
+        this.emit({ type: 'thinking_end', text: update.content })
+      } else if (update?.type === 'text_delta' && typeof update.delta === 'string') {
         this.emit({ type: 'assistant_delta', delta: update.delta })
       }
       return
@@ -396,6 +565,8 @@ export class PiService {
     if (type === 'message_end') {
       const message = record.message as Record<string, unknown> | undefined
       if (message?.role === 'assistant') {
+        const usage = usageView(message.usage, this.state?.currentModel?.contextWindow ?? 0)
+        if (usage) { if (this.state) this.state.usage = usage; this.emit({ type: 'usage', usage }) }
         const text = messageText(message)
         if (text) this.emit({ type: 'assistant_end', text })
       }
@@ -406,7 +577,8 @@ export class PiService {
         type: 'tool_start',
         toolCallId: String(record.toolCallId ?? ''),
         toolName: String(record.toolName ?? 'tool'),
-        args: record.args
+        args: record.args,
+        startedAt: Date.now()
       })
       return
     }
@@ -415,7 +587,9 @@ export class PiService {
         type: 'tool_end',
         toolCallId: String(record.toolCallId ?? ''),
         toolName: String(record.toolName ?? 'tool'),
-        isError: record.isError === true
+        isError: record.isError === true,
+        result: formatToolResult(record.result),
+        durationMs: typeof record.durationMs === 'number' && Number.isFinite(record.durationMs) ? Math.max(0, Math.round(record.durationMs)) : undefined
       })
       return
     }
@@ -493,7 +667,10 @@ export class PiService {
       thinkingLevel: state?.thinkingLevel ?? '',
       thinkingLevels: state?.thinkingLevels ?? [],
       history: state?.history ?? [],
-      running: state?.running === true
+      usage: state?.usage,
+      running: state?.running === true,
+      session: state?.session ?? null,
+      files: state?.files ?? []
     }
   }
 
@@ -566,6 +743,10 @@ export class PiService {
           continue
         }
         if (role === 'assistant') {
+          const usage = usageView(message.usage, this.state?.currentModel?.contextWindow ?? 0)
+          if (usage && this.state) this.state.usage = usage
+          const thinking = messageThinking(message)
+          if (thinking.trim()) history.push({ kind: 'thinking', text: thinking })
           const text = messageText(message)
           if (text.trim()) history.push({ kind: 'assistant', text })
           continue
@@ -581,6 +762,7 @@ export class PiService {
               ? message.toolName
               : call?.name ?? 'tool',
           args: call?.args ?? '',
+          result: formatToolResult(message),
           state: message.isError === true ? 'error' : 'done'
         })
       }
@@ -654,6 +836,8 @@ export async function listMagpieModels(baseUrl: string, apiKey: string): Promise
                   const raw = item as Record<string, unknown>
                   const id = typeof raw.id === 'string' ? raw.id : ''
                   if (!id) return null
+                  const contextWindow = [raw.context_window, raw.contextWindow, raw.context_length, raw.contextLength, raw.max_input_tokens, raw.maxInputTokens]
+                    .find((value): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0)
                   return {
                     provider: 'magpie',
                     id,
@@ -662,7 +846,8 @@ export async function listMagpieModels(baseUrl: string, apiKey: string): Promise
                         ? raw.display_name
                         : typeof raw.name === 'string'
                           ? raw.name
-                          : id
+                          : id,
+                    ...(contextWindow ? { contextWindow: Math.round(contextWindow) } : {})
                   } satisfies PiModelView
                 })
                 .filter((item): item is PiModelView => item !== null)
@@ -684,16 +869,87 @@ function normalizeModel(value: unknown): PiModelView | null {
   const provider = typeof model.provider === 'string' ? model.provider : ''
   const id = typeof model.id === 'string' ? model.id : ''
   if (!provider || !id) return null
+  const contextWindow = typeof model.contextWindow === 'number' && Number.isFinite(model.contextWindow) && model.contextWindow > 0
+    ? Math.round(model.contextWindow)
+    : typeof model.context_window === 'number' && Number.isFinite(model.context_window) && model.context_window > 0
+      ? Math.round(model.context_window)
+      : undefined
   return {
     provider,
     id,
-    name: typeof model.name === 'string' && model.name ? model.name : id
+    name: typeof model.name === 'string' && model.name ? model.name : id,
+    ...(contextWindow ? { contextWindow } : {})
   }
+}
+
+function usageView(value: unknown, contextWindow: number): PiUsageView | null {
+  if (!value || typeof value !== 'object') return null
+  const raw = value as Record<string, unknown>
+  const num = (key: string): number => typeof raw[key] === 'number' && Number.isFinite(raw[key]) ? Math.max(0, Math.round(raw[key] as number)) : 0
+  const totalTokens = num('totalTokens') || num('input') + num('cacheRead') + num('output')
+  if (!totalTokens) return null
+  const cost = (() => {
+    const rawCost = raw.cost
+    if (typeof rawCost === 'number' && Number.isFinite(rawCost)) return Math.max(0, rawCost)
+    if (rawCost && typeof rawCost === 'object' && typeof (rawCost as Record<string, unknown>).total === 'number') return Math.max(0, (rawCost as Record<string, number>).total)
+    return undefined
+  })()
+  return {
+    input: num('input'), output: num('output'), cacheRead: num('cacheRead'), cacheWrite: num('cacheWrite'),
+    totalTokens, contextWindow: contextWindow > 0 ? contextWindow : 0,
+    ...(cost !== undefined ? { cost } : {})
+  }
+}
+
+function formatToolResult(value: unknown): string | undefined {
+  if (value == null) return undefined
+  let text = ''
+  if (typeof value === 'string') text = value
+  else if (typeof value === 'object') {
+    const content = (value as Record<string, unknown>).content
+    if (Array.isArray(content)) {
+      text = content.map(item => {
+        if (typeof item === 'string') return item
+        if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).text === 'string') return String((item as Record<string, unknown>).text)
+        return ''
+      }).filter(Boolean).join('\n')
+    }
+    if (!text) { try { text = JSON.stringify(value) ?? '' } catch { text = String(value) } }
+  } else text = String(value)
+  text = text.trim()
+  if (!text) return undefined
+  return text.length > 16_000 ? `${text.slice(0, 16_000)}\n…` : text
 }
 
 function errorText(error: unknown): string {
   if (error instanceof Error) return error.message.slice(0, MAX_ERROR_CHARS)
   return String(error).slice(0, MAX_ERROR_CHARS)
+}
+
+function messageThinking(message: Record<string, unknown>): string {
+  const content = message.content
+  if (!Array.isArray(content)) return ''
+  return content.map(block => {
+    if (!block || typeof block !== 'object') return ''
+    const item = block as Record<string, unknown>
+    if (item.type !== 'thinking' && item.type !== 'reasoning') return ''
+    return typeof item.text === 'string' ? item.text : ''
+  }).filter(Boolean).join('\n')
+}
+
+function toPiImages(images: PiImageAttachment[]): Array<{ type: 'image'; data: string; mimeType: string }> {
+  return images
+    .filter(
+      (image) =>
+        image &&
+        typeof image.data === 'string' &&
+        image.data.length > 0 &&
+        image.data.length <= 12 * 1024 * 1024 &&
+        typeof image.mimeType === 'string' &&
+        /^image\/(?:png|jpeg|webp|gif)$/i.test(image.mimeType)
+    )
+    .slice(0, 6)
+    .map((image) => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType }))
 }
 
 function argsPreview(value: unknown): string {
@@ -705,12 +961,139 @@ function argsPreview(value: unknown): string {
     text = String(value)
   }
   if (!text || text === '{}') return ''
-  return text.length > 100 ? `${text.slice(0, 100)}…` : text
+  return text.length > 4000 ? `${text.slice(0, 4000)}…` : text
 }
 
 function sessionIdFor(projectPath: string): string {
   const normalized = projectPath.replace(/[\\/]+$/, '').toLowerCase()
   return `yangge-${createHash('sha256').update(normalized).digest('hex').slice(0, 24)}`
+}
+
+function normalizeCwd(path: string): string {
+  return resolve(path).replace(/[\\/]+$/, '').toLowerCase()
+}
+
+interface SessionMeta {
+  id: string
+  cwd: string
+  createdAt: number
+  title: string
+}
+
+function readSessionMeta(file: string): SessionMeta | null {
+  try {
+    const text = readFileSync(file, 'utf8').slice(0, 512 * 1024)
+    const lines = text.split(/\r?\n/)
+    let header: Record<string, unknown> | null = null
+    let title = ''
+    for (const line of lines) {
+      if (!line.trim()) continue
+      let record: Record<string, unknown>
+      try {
+        record = JSON.parse(line) as Record<string, unknown>
+      } catch {
+        continue
+      }
+      if (!header && record.type === 'session') header = record
+      const message = record.type === 'message' ? record.message : null
+      if (!title && message && typeof message === 'object') {
+        const raw = message as Record<string, unknown>
+        if (raw.role === 'user') {
+          const text = messageText(raw).trim()
+          if (text) title = text.length > 80 ? `${text.slice(0, 80)}…` : text
+        }
+      }
+      if (header && title) break
+    }
+    if (!header) return null
+    const timestamp = typeof header.timestamp === 'string' ? Date.parse(header.timestamp) : Number.NaN
+    const stats = statSync(file)
+    return {
+      id: typeof header.id === 'string' ? header.id : basename(file, '.jsonl').split('_').pop() ?? '',
+      cwd: typeof header.cwd === 'string' ? header.cwd : '',
+      createdAt: Number.isFinite(timestamp) ? timestamp : stats.birthtimeMs || stats.mtimeMs,
+      title: title || '未命名会话'
+    }
+  } catch {
+    return null
+  }
+}
+
+function sessionView(
+  id: string,
+  file: string,
+  fallbackCreatedAt: number,
+  fallbackTitle: string
+): PiSessionView {
+  const meta = file && existsSync(file) ? readSessionMeta(file) : null
+  return {
+    id: meta?.id || id,
+    file,
+    createdAt: meta?.createdAt || fallbackCreatedAt || Date.now(),
+    title: meta?.title || fallbackTitle || '新会话'
+  }
+}
+
+function listPiSessions(userDataDir: string, projectPath: string): PiSessionView[] {
+  const sessionDir = join(userDataDir, 'pi-sessions')
+  let names: string[] = []
+  try {
+    names = readdirSync(sessionDir).filter((name) => name.endsWith('.jsonl'))
+  } catch {
+    return []
+  }
+  const wanted = normalizeCwd(projectPath)
+  const sessions: PiSessionView[] = []
+  for (const name of names) {
+    const file = join(sessionDir, name)
+    const meta = readSessionMeta(file)
+    if (!meta || normalizeCwd(meta.cwd) !== wanted) continue
+    sessions.push({ id: meta.id, file, createdAt: meta.createdAt, title: meta.title })
+  }
+  return sessions.sort((a, b) => b.createdAt - a.createdAt).slice(0, 40)
+}
+
+function readProjectFiles(projectPath: string): PiProjectFileView[] {
+  const skipped: Record<string, true> = {
+    '.git': true,
+    '.hg': true,
+    '.svn': true,
+    'node_modules': true,
+    out: true,
+    dist: true,
+    release: true,
+    build: true,
+    '.next': true,
+    '.nuxt': true,
+    '.superpowers': true,
+    '.zcode': true
+  }
+  try {
+    const entries = readdirSync(projectPath, { withFileTypes: true })
+      .filter((entry) => !skipped[entry.name])
+      .slice(0, 80)
+    const files: PiProjectFileView[] = []
+    for (const entry of entries) {
+      const path = join(projectPath, entry.name)
+      try {
+        const stats = statSync(path)
+        files.push({
+          name: entry.name,
+          path,
+          size: entry.isDirectory() ? 0 : stats.size,
+          modifiedAt: stats.mtimeMs,
+          isDirectory: entry.isDirectory()
+        })
+      } catch {
+        // 文件在扫描过程中消失时忽略。
+      }
+    }
+    return files
+      .sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || b.modifiedAt - a.modifiedAt)
+      .slice(0, 30)
+  } catch {
+    return []
+  }
 }
 
 function messageText(message: Record<string, unknown>): string {
