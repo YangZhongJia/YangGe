@@ -14,6 +14,11 @@ import { WorkTaskIpcController } from './services/work-task-ipc'
 import { WorkTaskService } from './services/work-task-service'
 import { WorkTaskSyncService } from './services/work-task-sync'
 import { WorkTaskReminderService } from './services/work-task-reminders'
+import { ForumService } from './services/forum'
+import { isForumBoard, isForumEmoji, type ForumPayload } from '../shared/forum'
+import type { ForumMediaPick } from '../shared/ipc'
+import { ForumSyncService } from './services/forum-sync'
+import { ForumRepo } from './store/forum-repo'
 import { WorkTaskRepo } from './store/work-task-repo'
 import { DirectoryTaskWorkspace } from './services/agent/directory-workspace'
 import { GitTaskWorkspace } from './services/agent/git-worktree'
@@ -278,7 +283,9 @@ protocol.registerSchemesAsPrivileged([
   // 内嵌掼蛋静态包：标准协议 + 安全上下文，模块 Worker 与相对路径才能正常工作。
   { scheme: 'yangge-game', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
   // 人脸模型只读本地权重；标准 + fetch 权限后 face-api 才能加载 manifest。
-  { scheme: 'yangge-face', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+  { scheme: 'yangge-face', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  // 小树林论坛附件：只读本机论坛媒体缓存，标准协议便于 <img>/<video> 直接取流。
+  { scheme: 'forum-media', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ])
 
 // 纯内网 IP 工具：全局禁用代理、强制直连（决议 #78）。不走系统/环境代理，
@@ -397,8 +404,11 @@ if (!gotLock) {
   let workTaskSync: WorkTaskSyncService | null = null
   let workTaskController: WorkTaskIpcController | null = null
   let workTaskReminders: WorkTaskReminderService | null = null
+  let forumService: ForumService | null = null
+  let forumSync: ForumSyncService | null = null
   let capturing = false
   let pruneTimer: ReturnType<typeof setInterval> | null = null
+  let forumSyncTimer: ReturnType<typeof setInterval> | null = null
   let avatarPruneTimer: ReturnType<typeof setTimeout> | null = null
   let appState: AppState | null = null
   // 锁屏期间系统通知只显示“收到一条新消息”，避免锁屏遮住了窗口却从右下角泄露正文。
@@ -1602,6 +1612,58 @@ if (!gotLock) {
         }
       })
       workTaskController = new WorkTaskIpcController(workTaskService)
+
+      // 小树林论坛：本机数据 + P2P 同步。只向声明 frm1 的对端发送，旧端完全无感。
+      const forumRepo = new ForumRepo(db)
+      const forumMediaRoot = join(app.getPath('userData'), 'forum-media')
+      const pendingForumMedia = new Map<string, { peerId: string; expiresAt: number }>()
+      const forumNotify = (): void => {
+        mainWindow?.webContents.send(IpcEvents.forumChanged)
+      }
+      forumService = new ForumService({
+        repo: forumRepo,
+        selfId: state.nodeId,
+        selfName: () => resolvePeerDisplayName(state.nodeId) || state.profile.nick,
+        nodeSecret: () => {
+          const existing = forumRepo.meta('anon-secret')
+          if (existing) return existing
+          const secret = randomUUID()
+          forumRepo.setMeta('anon-secret', secret)
+          return secret
+        },
+        mediaDir: () => forumMediaRoot,
+        broadcast: (payload) => forumSync?.broadcast(payload),
+        requestMedia: async (attachmentId, peerId) => {
+          pendingForumMedia.set(attachmentId, { peerId, expiresAt: Date.now() + 15_000 })
+          return (await forumSync?.requestMedia(peerId, attachmentId)) ?? false
+        },
+        onChange: forumNotify
+      })
+      forumSync = new ForumSyncService({
+        selfId: state.nodeId,
+        messenger,
+        registry,
+        service: forumService,
+        forumCap: CAPS.forum,
+        requestMedia: async (peerId, attachmentId) => {
+          const attachment = forumRepo.getAttachment(attachmentId)
+          const path = forumService?.mediaPath(attachmentId)
+          if (!attachment || !path) return false
+          return (await files?.offerForumAttachment(peerId, attachmentId, path)) ?? false
+        },
+        onChanged: forumNotify
+      })
+      messenger.on('incoming', (env: Envelope) => {
+        if (env.type === MSG_TYPES.forum) forumSync?.handleEnvelope(env as Envelope<ForumPayload>)
+      })
+      registry.on('online', () => {
+        forumSync?.greetOnline()
+      })
+      // 启动晚于对端时 registry 不会有 online 事件，主动问候一次。
+      forumSync.greetOnline()
+      // 广播是一次性的：对端离线/丢包时靠这轮补推补齐。
+      forumSyncTimer = setInterval(() => forumSync?.tick(), 60_000)
+      forumSyncTimer.unref?.()
       workTaskReminders = new WorkTaskReminderService({
         store: workTaskRepo,
         isEnabled: () => appState?.config.notifications !== false,
@@ -1730,6 +1792,20 @@ if (!gotLock) {
         authorizeUpdateOffer: (peerId, name, totalSize) =>
           updateRequestGate.consume(peerId, name, totalSize),
         onUpdatePackageReady: onReadyUpdatePackage,
+        getForumMediaDir: () => join(app.getPath('userData'), 'forum-media'),
+        authorizeForumMedia: (peerId) => {
+          for (const [attachmentId, entry] of pendingForumMedia) {
+            if (entry.peerId !== peerId) continue
+            if (entry.expiresAt <= Date.now()) {
+              pendingForumMedia.delete(attachmentId)
+              continue
+            }
+            pendingForumMedia.delete(attachmentId)
+            return attachmentId
+          }
+          return null
+        },
+        onForumMediaReady: (attachmentId, path) => forumService?.markMediaReady(attachmentId, path),
         authorizeShareUpload: (peerId, totalSize) =>
           share?.handlePut(peerId, totalSize, resolvePeerDisplayName(peerId) || peerId) ?? null,
         authorizeShareDownload: (peerId) => {
@@ -2488,6 +2564,137 @@ if (!gotLock) {
           Array.isArray(router.models)))
     )
   }
+
+  // ——— 小树林论坛 IPC ———
+  const forumEnabled = (): boolean => forumService !== null && !lockScreenActive
+
+  ipcMain.handle(IpcChannels.forumList, (_event, input: unknown) => {
+    if (!forumEnabled() || !forumService) return []
+    const raw = (input ?? {}) as Record<string, unknown>
+    const sort = raw.sort
+    return forumService.list({
+      ...(isForumBoard(raw.board) ? { board: raw.board } : {}),
+      sort: sort === 'active' || sort === 'mine' || sort === 'replied' ? sort : 'latest',
+      limit: typeof raw.limit === 'number' ? raw.limit : undefined
+    })
+  })
+
+  ipcMain.handle(IpcChannels.forumGet, (_event, postId: unknown, replyCursor: unknown) => {
+    if (!forumEnabled() || !forumService || typeof postId !== 'string') return null
+    return forumService.get(postId, typeof replyCursor === 'number' ? replyCursor : undefined)
+  })
+
+  ipcMain.handle(IpcChannels.forumCreate, (_event, input: unknown) => {
+    if (!forumEnabled() || !forumService) return { ok: false as const, error: '请先解锁再使用论坛' }
+    if (!input || typeof input !== 'object') return { ok: false as const, error: '参数不合法' }
+    return forumService.create(input as never)
+  })
+
+  ipcMain.handle(IpcChannels.forumReply, (_event, postId: unknown, input: unknown) => {
+    if (!forumEnabled() || !forumService) return { ok: false as const, error: '请先解锁再使用论坛' }
+    if (typeof postId !== 'string' || !input || typeof input !== 'object') {
+      return { ok: false as const, error: '参数不合法' }
+    }
+    return forumService.reply(postId, input as never)
+  })
+
+  ipcMain.handle(IpcChannels.forumEdit, (_event, kind: unknown, id: unknown, body: unknown, title: unknown) => {
+    if (!forumEnabled() || !forumService) return { ok: false as const, error: '请先解锁再使用论坛' }
+    if ((kind !== 'post' && kind !== 'reply') || typeof id !== 'string' || typeof body !== 'string') {
+      return { ok: false as const, error: '参数不合法' }
+    }
+    return forumService.edit(kind, id, body, typeof title === 'string' ? title : undefined)
+  })
+
+  ipcMain.handle(IpcChannels.forumRemove, (_event, kind: unknown, id: unknown) => {
+    if (!forumEnabled() || !forumService) return { ok: false as const, error: '请先解锁再使用论坛' }
+    if ((kind !== 'post' && kind !== 'reply') || typeof id !== 'string') {
+      return { ok: false as const, error: '参数不合法' }
+    }
+    return forumService.remove(kind, id)
+  })
+
+  ipcMain.handle(IpcChannels.forumReact, (_event, kind: unknown, id: unknown, emoji: unknown) => {
+    if (!forumEnabled() || !forumService) return { ok: false as const, error: '请先解锁再使用论坛' }
+    if ((kind !== 'post' && kind !== 'reply') || typeof id !== 'string') {
+      return { ok: false as const, error: '参数不合法' }
+    }
+    if (emoji !== null && !isForumEmoji(emoji)) return { ok: false as const, error: '表情不合法' }
+    return forumService.react(kind, id, emoji)
+  })
+
+  ipcMain.handle(IpcChannels.forumHide, (_event, postId: unknown, hidden: unknown) => {
+    if (!forumService || typeof postId !== 'string') return
+    forumService.hide(postId, hidden === true)
+  })
+
+  ipcMain.handle(IpcChannels.forumBlock, (_event, authorKey: unknown, blocked: unknown) => {
+    if (!forumService || typeof authorKey !== 'string') return
+    forumService.block(authorKey, blocked === true)
+  })
+
+  ipcMain.handle(IpcChannels.forumBlocks, () => (forumService ? forumService.blocks() : []))
+
+  ipcMain.handle(IpcChannels.forumMarkRead, (_event, postId: unknown) => {
+    if (!forumService || typeof postId !== 'string') return
+    forumService.markRead(postId)
+  })
+
+  ipcMain.handle(IpcChannels.forumView, (_event, postId: unknown) => {
+    if (!forumService || typeof postId !== 'string') return 0
+    return forumService.view(postId)
+  })
+
+  ipcMain.handle(IpcChannels.forumSearch, (_event, query: unknown) => {
+    if (!forumService || typeof query !== 'string' || !query.trim()) return []
+    return forumService.search(query.trim())
+  })
+
+  ipcMain.handle(IpcChannels.forumUnread, () => (forumService ? forumService.unread() : 0))
+
+  ipcMain.handle(IpcChannels.forumPickMedia, async (): Promise<ForumMediaPick[] | null> => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: tr('选择论坛附件'),
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: tr('图片和视频'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm'] }]
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    const mimes: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.mp4': 'video/mp4',
+      '.webm': 'video/webm'
+    }
+    const picks: ForumMediaPick[] = []
+    for (const path of result.filePaths.slice(0, 9)) {
+      const mime = mimes[extname(path).toLowerCase()]
+      if (!mime) continue
+      try {
+        const stats = statSync(path)
+        if (!stats.isFile()) continue
+        picks.push({
+          path,
+          name: basename(path),
+          kind: mime.startsWith('image/') ? 'image' : 'video',
+          size: stats.size,
+          mime
+        })
+      } catch {
+        // 单个文件读取失败时继续其余附件。
+      }
+    }
+    return picks.length ? picks : null
+  })
+
+  ipcMain.handle(IpcChannels.forumAttachMedia, async (_event, attachmentId: unknown) => {
+    if (!forumService) return { ok: false as const, error: '论坛未就绪' }
+    if (typeof attachmentId !== 'string') return { ok: false as const, error: '参数不合法' }
+    return forumService.attachMedia(attachmentId)
+  })
 
   ipcMain.handle(IpcChannels.piPickProject, async (): Promise<string | null> => {
     if (!mainWindow) return null
@@ -4705,6 +4912,7 @@ if (!gotLock) {
       CAPS.taskSharing,
       CAPS.taskAssign,
       CAPS.duel,
+      CAPS.forum,
       ...updateCaps
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
     lockScreenActive = appState.config.lockEnabled
@@ -4736,6 +4944,21 @@ if (!gotLock) {
         // fallthrough
       }
       callback({ error: -6 }) // net::ERR_FILE_NOT_FOUND
+    })
+
+    // forum-media://<attachmentId> —— 只放行论坛附件表里已缓存到本机的文件。
+    protocol.registerFileProtocol('forum-media', (request, callback) => {
+      try {
+        const attachmentId = new URL(request.url).hostname
+        const path = forumService?.mediaPath(attachmentId) ?? null
+        if (path) {
+          callback({ path })
+          return
+        }
+      } catch {
+        // fallthrough
+      }
+      callback({ error: -6 })
     })
 
     // pantry-thumb://<transferId> —— 仅服务可重建的受限派生缩略图；未命中安全回退原图。
@@ -4846,6 +5069,7 @@ if (!gotLock) {
     discovery?.stop() // 广播 + 单播 exit，让对端立刻变灰而不是等 90s 超时
     discovery = null
     if (pruneTimer) clearInterval(pruneTimer)
+    if (forumSyncTimer) clearInterval(forumSyncTimer)
     if (persistTimer) clearTimeout(persistTimer)
     if (avatarPruneTimer) clearTimeout(avatarPruneTimer)
     // 先 checkpoint 协调任务，再收口 Agent 子进程树并关 DB，避免退出后任务显示为仍在运行。

@@ -15,7 +15,9 @@ export const DOCUMENT_PAIRS = [
   ['docs/tech-design.md', 'docs/en/tech-design.md'],
   ['docs/nwt-compat-design.md', 'docs/en/nwt-compat-design.md'],
   ['docs/optimization-plan.md', 'docs/en/optimization-plan.md'],
-  ['docs/duel-arena.md', 'docs/en/duel-arena.md']
+  ['docs/duel-arena.md', 'docs/en/duel-arena.md'],
+  ['docs/forum.md', 'docs/en/forum.md'],
+  ['docs/forum-tech.md', 'docs/en/forum-tech.md']
 ]
 
 function localMarkdownTargets(markdown) {

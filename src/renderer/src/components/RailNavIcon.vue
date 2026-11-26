@@ -3,7 +3,7 @@
 // Keep these navigation glyphs separate from the smaller in-content icon family.
 withDefaults(
   defineProps<{
-    name: 'chat' | 'contacts' | 'cabinet' | 'settings' | 'agent' | 'tasks' | 'ai' | 'record'
+    name: 'chat' | 'contacts' | 'cabinet' | 'settings' | 'agent' | 'tasks' | 'ai' | 'record' | 'forum' | 'toolbox'
     size?: number
   }>(),
   { size: 28 }
@@ -50,6 +50,22 @@ withDefaults(
       <path d="M20 14h2" />
       <path d="M15 13v2" />
       <path d="M9 13v2" />
+    </g>
+    <!-- Grove forum: two conifers side by side, left tall and right short. -->
+    <g v-else-if="name === 'forum'">
+      <path d="M8.2 4 4.4 10.6h7.6L8.2 4Z" />
+      <path d="M8.2 8.8 5 14.2h6.4L8.2 8.8Z" />
+      <path d="M8.2 14.2V20" />
+      <path d="M16.8 8.4 13.8 14h6L16.8 8.4Z" />
+      <path d="M16.8 12.6 14.2 17h5.2L16.8 12.6Z" />
+      <path d="M16.8 17v3" />
+    </g>
+    <!-- Toolbox: a chest with a lid seam and a centre latch. -->
+    <g v-else-if="name === 'toolbox'">
+      <rect x="3.6" y="8.4" width="16.8" height="11" rx="2.2" />
+      <path d="M3.6 12.2h16.8" />
+      <path d="M9.4 8.4V6.6c0-.7.6-1.3 1.3-1.3h2.6c.7 0 1.3.6 1.3 1.3v1.8" />
+      <path d="M11.2 12.2v2.6h1.6v-2.6" />
     </g>
     <!-- AI programming: symmetrical chip mark, visually centered in the rail button. -->
     <g v-else-if="name === 'ai'">

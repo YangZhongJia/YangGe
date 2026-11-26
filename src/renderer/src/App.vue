@@ -46,6 +46,7 @@ import PresenceIcon from './components/PresenceIcon.vue'
 import CabinetList from './components/CabinetList.vue'
 import CabinetPane from './components/CabinetPane.vue'
 import RecordPane from './components/RecordPane.vue'
+import ToolboxPane from './components/ToolboxPane.vue'
 import ActivityIndicator from './components/ActivityIndicator.vue'
 import WorkTasksPane from './components/WorkTasksPane.vue'
 import { useCabinetStore } from './stores/cabinet'
@@ -56,7 +57,7 @@ import { teahouseDarkThemeOverrides, teahouseLightThemeOverrides } from './ui/na
 import { accentPalette, normalizeAccent } from './utils/accents'
 import { releaseHighlightsFor, VERSION_SEEN_KEY } from './data/release-highlights'
 
-type Tab = 'chat' | 'contacts' | 'pi' | 'cabinet' | 'agent' | 'tasks' | 'record'
+type Tab = 'chat' | 'contacts' | 'forum' | 'pi' | 'cabinet' | 'agent' | 'tasks' | 'record' | 'toolbox'
 
 // 暂时隐藏协作任务与 Agent 入口；保留页面、store 与 IPC，打开此开关即可恢复。
 const SHOW_TASK_AGENT_ENTRIES = false
@@ -66,8 +67,10 @@ const tab = ref<Tab>('chat')
 // 避免进入 App.vue 的静态 CSS 闭包，也避免 App 内再套 defineAsyncComponent 影响五入口 manifest。
 const AgentPane = shallowRef<Component | null>(null)
 const PiWorkspacePane: ShallowRef<Component | null> = shallowRef(null)
+const ForumPane: ShallowRef<Component | null> = shallowRef(null)
 let agentPaneRequested = false
 let piPaneRequested = false
+let forumPaneRequested = false
 watch(
   tab,
   (next) => {
@@ -80,6 +83,16 @@ watch(
         })
         .catch(() => {
           agentPaneRequested = false
+        })
+    }
+    if (next === 'forum' && !ForumPane.value && !forumPaneRequested) {
+      forumPaneRequested = true
+      void import('./components/ForumPane.vue')
+        .then((module) => {
+          ForumPane.value = module.default as Component
+        })
+        .catch(() => {
+          forumPaneRequested = false
         })
     }
     if (next === 'pi' && !appLocked.value && !PiWorkspacePane.value && !piPaneRequested) {
@@ -95,6 +108,9 @@ watch(
   },
   { immediate: true }
 )
+
+const forumUnread = ref(0)
+let stopForumUnread: (() => void) | null = null
 
 const taskBadge = ref<WorkTaskBadgeEvent>({ dueToday: 0, overdue: 0 })
 const taskBadgeTotal = computed(() => taskBadge.value.dueToday + taskBadge.value.overdue)
@@ -112,6 +128,20 @@ const cabinetStore = useCabinetStore()
 function showCabinet(peerId: string): void {
   tab.value = 'cabinet'
   if (peerId) cabinetStore.selectPeer(peerId)
+}
+
+/** 工具箱是录屏与文件柜的唯一一级入口；二级页通过它进入。 */
+function openToolbox(): void {
+  tab.value = 'toolbox'
+}
+
+function openToolboxPage(page: 'record' | 'cabinet'): void {
+  tab.value = page
+}
+
+/** 二级页返回到工具箱首页。 */
+function backToToolbox(): void {
+  tab.value = 'toolbox'
 }
 
 const selectedPeer = computed<PeerView | null>(() =>
@@ -138,14 +168,6 @@ async function openDuelConversation(nodeId: string): Promise<void> {
 function openSettings(event?: Event): void {
   releaseRailFocus(event)
   void window.pantry.openSettings()
-}
-
-// 文件柜（决议 #283，形态改为主窗页签见 #284）：底部工具组最上一格，切到文件柜页签；
-// 未设共享目录也可点——进去就是引导设置的空态
-function openCabinet(event?: Event): void {
-  hideRailHint()
-  releaseRailFocus(event)
-  tab.value = 'cabinet'
 }
 
 // 局域网自更新提示（决议 #166/#172）：发现同平台更高版本的在线源时，导航栏出现升级入口；机制说明收进问号提示。
@@ -501,6 +523,13 @@ onMounted(async () => {
   void window.pantry.getWorkTaskBadge().then((badge) => {
     taskBadge.value = badge
   }).catch(() => undefined)
+  const refreshForumUnread = (): void => {
+    void window.pantry.forumUnread().then((value) => {
+      forumUnread.value = value
+    }).catch(() => undefined)
+  }
+  refreshForumUnread()
+  stopForumUnread = window.pantry.onForumChanged(refreshForumUnread)
   try {
     systemThemeQuery = window.matchMedia('(prefers-color-scheme: dark)')
     systemDark.value = systemThemeQuery.matches
@@ -576,6 +605,8 @@ onUnmounted(() => {
   stopTaskBadge?.()
   stopOpenTasks?.()
   stopTaskBadge = null
+  stopForumUnread?.()
+  stopForumUnread = null
   stopOpenTasks = null
   duelStore.dispose()
   dismissCaptureFailure()
@@ -720,6 +751,19 @@ onUnmounted(() => {
       <button
         type="button"
         class="rail-btn rail-hint"
+        :class="{ active: tab === 'forum', 'show-hint': activeRailHint === 'forum' }"
+        :data-label="tr('小树林论坛')"
+        :aria-label="tr('小树林论坛')"
+        @pointermove="scheduleRailHint('forum')"
+        @pointerleave="hideRailHint('forum')"
+        @click="activateTab('forum', $event)"
+      >
+        <RailNavIcon name="forum" />
+        <span v-if="forumUnread > 0" class="rail-badge">{{ forumUnread > 99 ? '99+' : forumUnread }}</span>
+      </button>
+      <button
+        type="button"
+        class="rail-btn rail-hint"
         :class="{ active: tab === 'pi', 'show-hint': activeRailHint === 'pi' }"
         :data-label="tr('AI 编程')"
         :aria-label="tr('AI 编程')"
@@ -728,18 +772,6 @@ onUnmounted(() => {
         @click="activateTab('pi', $event)"
       >
         <RailNavIcon name="ai" />
-      </button>
-      <button
-        type="button"
-        class="rail-btn rail-hint"
-        :class="{ active: tab === 'record', 'show-hint': activeRailHint === 'record' }"
-        :data-label="tr('录屏')"
-        :aria-label="tr('录屏')"
-        @pointermove="scheduleRailHint('record')"
-        @pointerleave="hideRailHint('record')"
-        @click="activateTab('record', $event)"
-      >
-        <RailNavIcon name="record" />
       </button>
       <button
         v-if="SHOW_TASK_AGENT_ENTRIES"
@@ -794,14 +826,17 @@ onUnmounted(() => {
       <button
         type="button"
         class="rail-btn rail-hint"
-        :class="{ active: tab === 'cabinet', 'show-hint': activeRailHint === 'cabinet' }"
-        :data-label="tr('文件柜')"
-        :aria-label="tr('文件柜')"
-        @pointermove="scheduleRailHint('cabinet')"
-        @pointerleave="hideRailHint('cabinet')"
-        @click="openCabinet($event)"
+        :class="{
+          active: tab === 'toolbox' || tab === 'record' || tab === 'cabinet',
+          'show-hint': activeRailHint === 'toolbox'
+        }"
+        :data-label="tr('工具箱')"
+        :aria-label="tr('工具箱')"
+        @pointermove="scheduleRailHint('toolbox')"
+        @pointerleave="hideRailHint('toolbox')"
+        @click="openToolbox"
       >
-        <RailNavIcon name="cabinet" />
+        <RailNavIcon name="toolbox" />
       </button>
       <button
         type="button"
@@ -865,7 +900,10 @@ onUnmounted(() => {
       </NButton>
     </div>
 
-    <aside v-if="tab !== 'agent' && tab !== 'tasks' && tab !== 'pi' && tab !== 'record'" class="list">
+    <aside
+      v-if="tab !== 'agent' && tab !== 'tasks' && tab !== 'pi' && tab !== 'record' && tab !== 'forum' && tab !== 'toolbox'"
+      class="list"
+    >
       <div v-if="tab !== 'cabinet'" class="search-box">
         <NInput
           v-model:value="searchQuery"
@@ -905,7 +943,21 @@ onUnmounted(() => {
     </aside>
 
     <main class="content">
-      <RecordPane v-if="tab === 'record'" />
+      <component :is="ForumPane" v-if="tab === 'forum' && ForumPane" />
+      <ToolboxPane v-else-if="tab === 'toolbox'" @open="openToolboxPage" />
+      <div v-else-if="tab === 'record' || tab === 'cabinet'" class="tool-subpage">
+        <header class="tool-subhead">
+          <button type="button" class="tool-back" @click="backToToolbox">
+            <PantryIcon name="chevron-left" :size="15" />
+            <span>{{ tr('工具箱') }}</span>
+          </button>
+          <span class="tool-subtitle">{{ tab === 'record' ? tr('录屏') : tr('文件柜') }}</span>
+        </header>
+        <div class="tool-subbody">
+          <RecordPane v-if="tab === 'record'" />
+          <CabinetPane v-else />
+        </div>
+      </div>
       <WorkTasksPane v-else-if="tab === 'tasks'" />
       <component :is="AgentPane" v-else-if="tab === 'agent' && AgentPane" />
       <KeepAlive>
@@ -915,9 +967,8 @@ onUnmounted(() => {
           v-show="tab === 'pi' && !appLocked"
         />
       </KeepAlive>
-      <CabinetPane v-if="tab === 'cabinet'" />
       <ProfileCard
-        v-else-if="tab === 'contacts' && selectedPeer"
+        v-if="tab === 'contacts' && selectedPeer"
         :peer="selectedPeer"
         @chat="chatWith"
       />
@@ -1639,6 +1690,41 @@ onUnmounted(() => {
 }
 
 /* 栏③ 内容 */
+.tool-subpage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.tool-subhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--material-panel);
+}
+.tool-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 7px 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.tool-back:hover { background: var(--surface-hover); color: var(--text-1); }
+.tool-back:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.tool-subtitle { color: var(--text-3); font-size: 11px; }
+.tool-subbody { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
 .content {
   flex: 1;
   min-width: 0;

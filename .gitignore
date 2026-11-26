@@ -44,3 +44,6 @@ release-*/
 *.log
 
 release-fix/
+
+# 打包用的 ffmpeg 二进制（106MB，随安装包分发，不入库）
+build/ffmpeg/

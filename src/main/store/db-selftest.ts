@@ -27,6 +27,7 @@ import { PorterService } from '../services/porter'
 import { PeerRegistry } from '../net/peer-registry'
 import { verifyGlobalSearch } from './search-selftest'
 import { verifyGroupReinvite } from './group-reinvite-selftest'
+import { verifyForumRepo } from './forum-repo-selftest'
 import { verifyImageNavigationQueries } from './image-navigation-selftest'
 import type { PeerRecord } from '../net/peer-registry'
 import { LIMITS } from '../../shared/protocol'
@@ -77,6 +78,7 @@ try {
   console.log(`[db-selftest] runtime node=${process.versions.node} abi=${process.versions.modules}`)
   verifyGlobalSearch()
   verifyGroupReinvite(dir)
+  verifyForumRepo(dir)
   verifyImageNavigationQueries()
 
   // 协助卡片复用系统消息，验证真实 SQLite 持久性与异常退出自愈。

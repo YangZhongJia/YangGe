@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.14.1-3D8B6B?style=flat-square" alt="Version 1.14.1" />
+    <img src="https://img.shields.io/badge/version-1.15.1-3D8B6B?style=flat-square" alt="Version 1.15.1" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />

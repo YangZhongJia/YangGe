@@ -23,5 +23,7 @@ The established Simplified Chinese documents are the canonical product, protocol
 | [Neiwangtong compatibility](nwt-compat-design.md) | Paused compatibility-mode design | [内网通兼容设计](../nwt-compat-design.md) |
 | [Optimization plan](optimization-plan.md) | Optimization status and execution boundaries | [代码优化方案](../optimization-plan.md) |
 | [Duel arena](duel-arena.md) | Entry, rules, protocol convergence, and compatibility | [双人角斗场](../duel-arena.md) |
+| [Intranet forum](forum.md) | Posting, replies, signing modes, media, and governance boundaries | [公司内网论坛](../forum.md) |
+| [Forum technical design](forum-tech.md) | Data model, sync protocol, reuse inventory, and verification | [论坛技术方案](../forum-tech.md) |
 
 Historical implementation plans remain Chinese engineering records. Local target-platform packaging notes remain private under the repository's existing ignore policy.

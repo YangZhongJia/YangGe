@@ -181,7 +181,9 @@ export const CAPS = {
   /** 任务指派与状态回传（tsk2）；旧版 tsk1 只读共享。 */
   taskAssign: 'tsk2',
   /** 双人角斗场：能收发 `duel` 报文（内存会话，不落聊天库）。 */
-  duel: 'duel1'
+  duel: 'duel1',
+  /** 小树林论坛：能收发 `forum` 报文（帖子/回复/回应/媒体请求）。 */
+  forum: 'frm1'
 } as const
 
 /**
@@ -614,9 +616,10 @@ export interface FileCtlOffer {
   rootName: string
   /**
    * image/sticker：聊天媒体；update：局域网自更新安装包（不入聊天/接收目录）；
-   * share-get / share-put：共享文件柜的下载与上传（决议 #275，同样不入聊天、不套领取期限）。
+   * share-get / share-put：共享文件柜的下载与上传（决议 #275，同样不入聊天、不套领取期限）；
+   * forum-media：小树林论坛附件按需拉取（不入聊天，不套领取期限）。
    */
-  purpose?: 'image' | 'sticker' | 'update' | 'share-get' | 'share-put'
+  purpose?: 'image' | 'sticker' | 'update' | 'share-get' | 'share-put' | 'forum-media'
   /** 普通文件领取截止时间（发送端 Unix 毫秒）；自动媒体/更新包禁止携带。 */
   expiresAt?: number
   /** 表格图片消息的原始 TSV 文字视图；仅 purpose=image 单图可携带。 */
@@ -769,7 +772,9 @@ export const MSG_TYPES = {
   clipboard: 'clipboard',
   task: 'task',
   /** 双人角斗场（duel1）：定向可靠控制帧，不进入消息历史。 */
-  duel: 'duel'
+  duel: 'duel',
+  /** 小树林论坛（frm1）：帖子/回复/回应的可靠同步帧，不进入聊天历史。 */
+  forum: 'forum'
 } as const
 
 export function isAvatarHash(value: unknown): value is string {

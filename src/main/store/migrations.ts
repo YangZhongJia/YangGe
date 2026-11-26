@@ -402,6 +402,150 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   ALTER TABLE work_tasks ADD COLUMN assignee_node_id TEXT;
   ALTER TABLE work_tasks ADD COLUMN assignment_state TEXT
     CHECK(assignment_state IS NULL OR assignment_state IN ('pending','accepted','declined'));
+  `,
+
+  // v25：小树林论坛。帖子/回复用墓碑删除；回应按「目标 + 节点」唯一；附件只存路径与哈希。
+  `
+  CREATE TABLE forum_posts (
+    id             TEXT PRIMARY KEY CHECK(length(id) BETWEEN 1 AND 64),
+    board          TEXT NOT NULL CHECK(board IN ('general','tech','notice','help','chat')),
+    title          TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 120),
+    body           TEXT NOT NULL CHECK(length(body) <= 20000),
+    author_node_id TEXT NOT NULL CHECK(length(author_node_id) BETWEEN 1 AND 64),
+    identity       TEXT NOT NULL CHECK(identity IN ('real','alias','anon')),
+    display_name   TEXT NOT NULL CHECK(length(display_name) BETWEEN 1 AND 40),
+    anon_handle    TEXT,
+    alias_id       TEXT,
+    revision       INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1),
+    created_ts     INTEGER NOT NULL,
+    updated_ts     INTEGER NOT NULL,
+    deleted        INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0,1)),
+    sync_state     TEXT NOT NULL DEFAULT 'pending' CHECK(sync_state IN ('pending','synced')),
+    reply_count    INTEGER NOT NULL DEFAULT 0,
+    last_reply_ts  INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX idx_forum_posts_board ON forum_posts(deleted, board, updated_ts DESC);
+  CREATE INDEX idx_forum_posts_author ON forum_posts(author_node_id, created_ts DESC);
+
+  CREATE TABLE forum_replies (
+    id             TEXT PRIMARY KEY CHECK(length(id) BETWEEN 1 AND 64),
+    post_id        TEXT NOT NULL REFERENCES forum_posts(id) ON DELETE CASCADE,
+    body           TEXT NOT NULL CHECK(length(body) <= 20000),
+    author_node_id TEXT NOT NULL CHECK(length(author_node_id) BETWEEN 1 AND 64),
+    identity       TEXT NOT NULL CHECK(identity IN ('real','alias','anon')),
+    display_name   TEXT NOT NULL CHECK(length(display_name) BETWEEN 1 AND 40),
+    anon_handle    TEXT,
+    alias_id       TEXT,
+    reply_to_seq   INTEGER,
+    revision       INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1),
+    created_ts     INTEGER NOT NULL,
+    updated_ts     INTEGER NOT NULL,
+    deleted        INTEGER NOT NULL DEFAULT 0 CHECK(deleted IN (0,1)),
+    sync_state     TEXT NOT NULL DEFAULT 'pending' CHECK(sync_state IN ('pending','synced'))
+  );
+  CREATE INDEX idx_forum_replies_post ON forum_replies(post_id, created_ts);
+
+  CREATE TABLE forum_attachments (
+    id          TEXT PRIMARY KEY CHECK(length(id) BETWEEN 1 AND 64),
+    post_id     TEXT REFERENCES forum_posts(id) ON DELETE CASCADE,
+    reply_id    TEXT REFERENCES forum_replies(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK(kind IN ('image','video')),
+    name        TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 200),
+    mime        TEXT NOT NULL,
+    size        INTEGER NOT NULL CHECK(size > 0),
+    width       INTEGER,
+    height      INTEGER,
+    duration_ms INTEGER,
+    sha256      TEXT NOT NULL CHECK(length(sha256) = 64),
+    local_path  TEXT,
+    cache_state TEXT NOT NULL DEFAULT 'missing' CHECK(cache_state IN ('missing','fetching','ready','failed')),
+    created_ts  INTEGER NOT NULL,
+    CHECK((post_id IS NULL) <> (reply_id IS NULL))
+  );
+  CREATE INDEX idx_forum_attachments_post ON forum_attachments(post_id);
+  CREATE INDEX idx_forum_attachments_reply ON forum_attachments(reply_id);
+
+  CREATE TABLE forum_reactions (
+    target_kind   TEXT NOT NULL CHECK(target_kind IN ('post','reply')),
+    target_id     TEXT NOT NULL CHECK(length(target_id) BETWEEN 1 AND 64),
+    emoji         TEXT NOT NULL CHECK(length(emoji) BETWEEN 1 AND 16),
+    actor_node_id TEXT NOT NULL CHECK(length(actor_node_id) BETWEEN 1 AND 64),
+    actor_key     TEXT NOT NULL,
+    identity      TEXT NOT NULL CHECK(identity IN ('real','alias','anon')),
+    display_name  TEXT NOT NULL CHECK(length(display_name) BETWEEN 1 AND 40),
+    created_ts    INTEGER NOT NULL,
+    updated_ts    INTEGER NOT NULL,
+    PRIMARY KEY (target_kind, target_id, actor_node_id)
+  );
+  CREATE INDEX idx_forum_reactions_target ON forum_reactions(target_kind, target_id);
+
+  CREATE TABLE forum_reads (
+    post_id    TEXT PRIMARY KEY CHECK(length(post_id) BETWEEN 1 AND 64),
+    read_ts    INTEGER NOT NULL,
+    last_seq   INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE forum_hidden (
+    post_id    TEXT PRIMARY KEY CHECK(length(post_id) BETWEEN 1 AND 64),
+    created_ts INTEGER NOT NULL
+  );
+
+  CREATE TABLE forum_blocks (
+    author_key TEXT PRIMARY KEY CHECK(length(author_key) BETWEEN 1 AND 128),
+    created_ts INTEGER NOT NULL
+  );
+
+  CREATE TABLE forum_sync_peers (
+    peer_id      TEXT PRIMARY KEY CHECK(length(peer_id) BETWEEN 1 AND 64),
+    last_sync_ts INTEGER NOT NULL DEFAULT 0,
+    last_ok_ts   INTEGER
+  );
+
+  CREATE VIRTUAL TABLE forum_fts USING fts5(
+    post_id UNINDEXED,
+    title,
+    body,
+    replies
+  );
+
+  CREATE TABLE forum_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  `,
+
+  // v26：论坛帖子浏览量本机计数（1.15.0 首版；v27 改为按节点的浏览足迹，此列保留不再使用）
+  `
+  ALTER TABLE forum_posts ADD COLUMN view_count INTEGER NOT NULL DEFAULT 0;
+  `,
+
+  // v27：论坛浏览足迹。每个节点对每帖只记一次（PK 去重），作者本人不计入；
+  // 浏览数由足迹行数算出，随 P2P 同步，因此「别人看过」才会 +1。
+  // 与 v26 的 view_count 无关：那列只在本机自增，会把自己打开也算进去。
+  `
+  CREATE TABLE forum_views (
+    post_id   TEXT NOT NULL CHECK(length(post_id) BETWEEN 1 AND 64),
+    node_id   TEXT NOT NULL CHECK(length(node_id) BETWEEN 1 AND 64),
+    viewed_ts INTEGER NOT NULL,
+    PRIMARY KEY (post_id, node_id)
+  );
+  CREATE INDEX idx_forum_views_post ON forum_views(post_id, viewed_ts DESC);
+  `,
+
+  // v28：论坛同步改用本机单调序号（forum_changes 日志）。
+  // 旧版拿「对方数据的最大时间戳」当游标，两台机器时钟一偏，离线期间的新帖会被永久跳过。
+  // 序号只在本机自增，与时钟无关；每对节点各记「已发/已收」两个游标，重启后可续传。
+  `
+  CREATE TABLE forum_changes (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind          TEXT NOT NULL CHECK(kind IN ('post','reply','reaction','view')),
+    target_id     TEXT NOT NULL CHECK(length(target_id) BETWEEN 1 AND 64),
+    actor_node_id TEXT NOT NULL CHECK(length(actor_node_id) BETWEEN 1 AND 64),
+    at            INTEGER NOT NULL
+  );
+  CREATE INDEX idx_forum_changes_seq ON forum_changes(seq);
+
+  ALTER TABLE forum_sync_peers ADD COLUMN recv_seq INTEGER NOT NULL DEFAULT 0;
   `
 ]
 

@@ -47,6 +47,7 @@ import { isAvatarHash } from '../../shared/protocol'
 import { PEERS_PER_PACKET } from '../../shared/protocol'
 import { isPkGame, isPkRef } from '../../shared/pk'
 import { validateDuelPayload } from '../../shared/duel'
+import { validateForumPayload } from '../../shared/forum'
 import { normalizeCidr } from './cidr'
 import { isWorkTaskAssignmentState, isWorkTaskDate, isWorkTaskStatus } from '../../shared/work-task'
 
@@ -327,13 +328,14 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
         o.purpose !== 'sticker' &&
         o.purpose !== 'update' &&
         o.purpose !== 'share-get' &&
-        o.purpose !== 'share-put'
+        o.purpose !== 'share-put' &&
+        o.purpose !== 'forum-media'
       ) {
         return false
       }
       // 文件柜传输永不属于群聊，也不带聊天消息锚点（§8.2）
       if (
-        (o.purpose === 'share-get' || o.purpose === 'share-put') &&
+        (o.purpose === 'share-get' || o.purpose === 'share-put' || o.purpose === 'forum-media') &&
         (o.groupId !== undefined || o.msgId !== undefined)
       ) {
         return false
@@ -585,6 +587,8 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
     }
     case MSG_TYPES.duel:
       return validateDuelPayload(payload)
+    case MSG_TYPES.forum:
+      return validateForumPayload(payload)
     case MSG_TYPES.exit:
       return isRecord(payload)
     default:

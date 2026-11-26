@@ -102,7 +102,9 @@ interface IncomingState {
 interface FilesBlob {
   name: string
   savedPath?: string
-  purpose?: 'update' | 'share-get' | 'share-put'
+  purpose?: 'update' | 'share-get' | 'share-put' | 'forum-media'
+  /** 论坛附件 ID：purpose=forum-media 时用于回填缓存路径。 */
+  forumAttachmentId?: string
   direct?: boolean
   directPeerName?: string
   /** 普通入站文件的已清洗相对清单，用于期限内重启恢复。 */
@@ -150,10 +152,18 @@ export interface FilesDeps {
   validateReceivedImage?: (path: string) => Promise<boolean>
   /** 更新包临时目录（决议 #166）：不进聊天接收目录 */
   getUpdateDir?: () => string
+  /** 论坛附件缓存目录（小树林论坛）：不进聊天接收目录。 */
+  getForumMediaDir?: () => string
+  /** 供出论坛附件：只接受本机存在且登记过的附件。 */
+  offerForumMedia?: (peerId: string, attachmentId: string) => Promise<boolean>
+  /** 本机刚请求过的论坛附件 ID；未授权返回 null。 */
+  authorizeForumMedia?: (peerId: string) => string | null
   /** 用户确认更新请求后，对来源、包名与大小做一次性授权消费。 */
   authorizeUpdateOffer?: (peerId: string, name: string, totalSize: number) => boolean
   /** 更新包接收完成（决议 #166 第三步）：入参为落盘安装包完整路径，仅 purpose:"update" 且 done 时回调。 */
   onUpdatePackageReady?: (path: string) => void
+  /** 论坛附件到货：purpose=forum-media 且 done 时回调附件 ID 与落盘路径。 */
+  onForumMediaReady?: (attachmentId: string, path: string) => void
   /**
    * 本机刚向该节点发过 share{op:"get"} 才允许接收其 share-get 传输（决议 #275）。
    * 命中返回落盘目录并消费授权，未授权返回 null。
@@ -837,6 +847,10 @@ export class FilesService extends EventEmitter {
         if (doneRow && this.blobPurpose(doneRow) === 'update' && this.deps.onUpdatePackageReady) {
           this.deps.onUpdatePackageReady(savedPath)
         }
+        if (doneRow && this.blobPurpose(doneRow) === 'forum-media') {
+          const attachmentId = this.blobForumAttachmentId(doneRow)
+          if (attachmentId) this.deps.onForumMediaReady?.(attachmentId, savedPath)
+        }
         this.sendResult(inc.peerId, { op: 'result', transferId, status: 'delivered' })
       })
       .catch((err: Error & { stage?: string }) => {
@@ -1206,6 +1220,11 @@ export class FilesService extends EventEmitter {
       return
     }
 
+    if (asm.purpose === 'forum-media') {
+      this.onForumMediaOffer(peerId, offer, asm, plans, trustedTotalSize)
+      return
+    }
+
     // 图片/表情免确认条件复核（不信任发送方标记；群聊图片走 10MB 上限——决议 #33）
     const imageLimit = asm.groupId ? GROUP_IMG_AUTO_ACCEPT : IMG_AUTO_ACCEPT
     const inPurpose =
@@ -1308,16 +1327,21 @@ export class FilesService extends EventEmitter {
     name: string,
     plans: IncomingFilePlan[],
     total: number,
-    purpose: 'update' | 'share-get' | 'share-put',
-    saveDir: string
+    purpose: 'update' | 'share-get' | 'share-put' | 'forum-media',
+    saveDir: string,
+    extra?: { forumAttachmentId?: string }
   ): void {
-    const msgId = `${purpose === 'update' ? 'update' : 'share'}:${transferId}`
+    const msgId = `${purpose === 'update' ? 'update' : purpose === 'forum-media' ? 'forum' : 'share'}:${transferId}`
     this.deps.transferRepo.insert({
       transferId,
       msgId,
       peerId,
       direction: 'in',
-      files: JSON.stringify({ name, purpose } satisfies FilesBlob),
+      files: JSON.stringify({
+        name,
+        purpose,
+        ...(extra?.forumAttachmentId ? { forumAttachmentId: extra.forumAttachmentId } : {})
+      } satisfies FilesBlob),
       status: 'offering',
       total,
       ts: Date.now(),
@@ -1373,6 +1397,10 @@ export class FilesService extends EventEmitter {
    * 共享文件柜下载到货（决议 #275）：只接受本机刚请求过的来源，自动 accept 落到指定目录。
    * 不入聊天流、不生成消息、不套领取期限——它是"当场去取"，取消了随时能再来。
    */
+  private forumMediaDir(): string {
+    return this.deps.getForumMediaDir?.() ?? join(tmpdir(), 'yangge-forum-media')
+  }
+
   private onShareGetOffer(
     peerId: string,
     offer: FileCtlOffer,
@@ -1393,6 +1421,48 @@ export class FilesService extends EventEmitter {
       trustedTotalSize,
       'share-get',
       saveDir
+    )
+  }
+
+  /**
+   * 小树林论坛附件按需拉取：只接受本机刚请求过的附件 ID，
+   * 落点固定为论坛媒体缓存目录；不入聊天、不套领取期限。
+   */
+  /** 作者侧供流：把论坛附件按隐藏传输发给请求方。 */
+  async offerForumAttachment(peerId: string, attachmentId: string, path: string): Promise<boolean> {
+    if (!this.canSend()) return false
+    const peer = this.deps.registry.get(peerId)
+    if (!peer || !peer.online) return false
+    const prepared = this.prepareOutgoing([path], 'file')
+    if (!prepared) return false
+    prepared.purpose = 'forum-media'
+    return this.offerHidden(peerId, prepared, 'share', {
+      purpose: 'forum-media',
+      forumAttachmentId: attachmentId
+    })
+  }
+
+  private onForumMediaOffer(
+    peerId: string,
+    offer: FileCtlOffer,
+    asm: AssemblingOffer,
+    plans: IncomingFilePlan[],
+    trustedTotalSize: number
+  ): void {
+    const attachmentId = this.deps.authorizeForumMedia?.(peerId) ?? null
+    if (!attachmentId || plans.length !== 1 || plans[0]?.isDir) {
+      void this.declineUnknown(peerId, offer.transferId)
+      return
+    }
+    this.acceptAuxiliaryOffer(
+      peerId,
+      offer.transferId,
+      asm.rootName,
+      plans,
+      trustedTotalSize,
+      'forum-media',
+      this.forumMediaDir(),
+      { forumAttachmentId: attachmentId }
     )
   }
 
@@ -1805,6 +1875,15 @@ export class FilesService extends EventEmitter {
     this.lastEmit.delete(transferId)
     this.scheduleExpiry()
     if (uploadedCount > 0) this.announceShareUpload(transferId, current.peer_id, uploadedCount)
+  }
+
+  private blobForumAttachmentId(row: { files: string }): string | null {
+    try {
+      const blob = JSON.parse(row.files) as FilesBlob
+      return typeof blob.forumAttachmentId === 'string' ? blob.forumAttachmentId : null
+    } catch {
+      return null
+    }
   }
 
   private blobPurpose(row: { files: string }): FilesBlob['purpose'] {

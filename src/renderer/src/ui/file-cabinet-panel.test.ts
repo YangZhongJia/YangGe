@@ -86,16 +86,20 @@ describe('面板与文件柜页签对齐（决议 #283/#284）', () => {
     expect(panelSource).not.toContain('class="row-time"')
   })
 
-  it('导航栏入口切页签而不是开新窗口（决议 #284）', () => {
+  it('文件柜作为工具箱二级页，而不是独立窗口', () => {
     const appSource = readFileSync(new URL('../App.vue', import.meta.url), 'utf8')
-    expect(appSource).toContain("data-label=\"tr('文件柜')\"")
-    expect(appSource).toContain('name="cabinet"')
-    // 文件柜仍是主窗页签，Pi 编程作为独立页签插在通讯录之后；不再有独立窗口
-    expect(appSource).toContain("type Tab = 'chat' | 'contacts' | 'pi' | 'cabinet'")
+    // 导航栏只保留「工具箱」一个入口；录屏与文件柜不再各自占一格
+    expect(appSource).toContain("data-label=\"tr('工具箱')\"")
+    expect(appSource).toContain('name="toolbox"')
+    expect(appSource).not.toContain("data-label=\"tr('文件柜')\"")
+    expect(appSource).not.toContain("data-label=\"tr('录屏')\"")
+    // 文件柜仍是主窗页签，但由工具箱进入；不再有独立窗口
+    expect(appSource).toContain("type Tab = 'chat' | 'contacts' | 'forum' | 'pi' | 'cabinet'")
     expect(appSource).toContain("tab.value = 'cabinet'")
     expect(appSource).toContain('<CabinetList v-else-if="tab === \'cabinet\'" />')
-    // Pi 的 KeepAlive 独立挂点；文件柜改为后续普通分支，避免破坏 Pi 的保留生命周期。
-    expect(appSource).toContain('<CabinetPane v-if="tab === \'cabinet\'" />')
+    // 二级页共用返回栏，文件柜与录屏都在 tool-subpage 里渲染
+    expect(appSource).toContain('class="tool-subpage"')
+    expect(appSource).toContain('<CabinetPane v-else />')
     // 设置窗等非主窗调用方仍走 IPC，由主进程把主窗切过去
     expect(appSource).toContain('window.pantry.onCabinetFocusPeer')
   })

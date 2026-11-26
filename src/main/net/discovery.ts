@@ -77,6 +77,7 @@ export class Discovery {
   private stopped = false
   private presenceSeq = 0
   private presenceTimer: ReturnType<typeof setInterval> | null = null
+  private manualTimer: ReturnType<typeof setInterval> | null = null
   private sweepTimer: ReturnType<typeof setInterval> | null = null
   private gossipTimer: ReturnType<typeof setInterval> | null = null
   private scanTimer: ReturnType<typeof setTimeout> | null = null
@@ -129,6 +130,19 @@ export class Discovery {
     }
 
     this.presenceTimer = setInterval(() => this.sendPresence(), this.t.presenceInterval)
+    // 手动节点重试：旧实现只在 start() 发一次 entry，对端晚启动（或当时不在线）就永远发现不了，
+    // 表现为「对方一直看不到我」。这里按心跳节奏持续探测，未上线的才发，避免无谓流量。
+    this.manualTimer = setInterval(() => {
+      if (this.stopped) return
+      for (const peer of this.manualPeers) {
+        const known = [...this.registry.values()].find(
+          (record) => record.ip === peer.host && record.udpPort === peer.port
+        )
+        if (known?.online) continue
+        this.udp.send(this.envEntry(), peer.host, peer.port)
+      }
+    }, this.t.presenceInterval)
+    this.manualTimer.unref?.()
     this.sweepTimer = setInterval(() => this.registry.sweep(this.t.offlineAfter), this.t.sweepInterval)
     this.gossipTimer = setInterval(() => this.gossipRound(), this.t.gossipInterval)
     this.presenceTimer.unref?.()
@@ -156,6 +170,8 @@ export class Discovery {
     if (this.stopped) return
     this.stopped = true
     if (this.presenceTimer) clearInterval(this.presenceTimer)
+    if (this.manualTimer) clearInterval(this.manualTimer)
+    this.manualTimer = null
     if (this.sweepTimer) clearInterval(this.sweepTimer)
     if (this.gossipTimer) clearInterval(this.gossipTimer)
     if (this.scanTimer) {

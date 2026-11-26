@@ -23,5 +23,7 @@
 | [内网通兼容设计](nwt-compat-design.md) | 暂缓功能的隔离式兼容方案 | [Neiwangtong compatibility](en/nwt-compat-design.md) |
 | [代码优化方案](optimization-plan.md) | 优化项、状态与执行边界 | [Optimization plan](en/optimization-plan.md) |
 | [双人角斗场](duel-arena.md) | 入口、规则、协议收敛与兼容边界 | [Duel arena](en/duel-arena.md) |
+| [公司内网论坛](forum.md) | 发帖、回复、署名方式、媒体与治理边界 | [Forum](en/forum.md) |
+| [论坛技术方案](forum-tech.md) | 数据模型、同步协议、复用清单与验证 | [Forum technical design](en/forum-tech.md) |
 
 历史实施计划保留为中文工程记录，不属于对外维护的当前规范。目标平台私有打包记录继续按仓库现有忽略规则留在本地。

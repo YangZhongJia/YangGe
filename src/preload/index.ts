@@ -64,6 +64,15 @@ import {
   type SearchResult,
   type ScanProgressView,
   type ScanRangeImportResult,
+  type ForumCreateInput,
+  type ForumEmoji,
+  type ForumListInput,
+  type ForumMediaPick,
+  type ForumPostSummaryView,
+  type ForumPostView,
+  type ForumReplyInput,
+  type ForumResult,
+  type ForumSearchHit,
   type PiEvent,
   type PiImageAttachment,
   type PiModelView,
@@ -564,6 +573,40 @@ const api: PantryApi = {
     ipcRenderer.invoke(IpcChannels.piRuntimeInstall),
   externalSyncSend: (platform: 'wechat' | 'dingtalk', nickname: string, text: string): Promise<ExternalSyncResult> =>
     ipcRenderer.invoke(IpcChannels.externalSyncSend, platform, nickname, text),
+
+  // ——— 小树林论坛 ———
+  forumList: (input: ForumListInput): Promise<ForumPostSummaryView[]> =>
+    ipcRenderer.invoke(IpcChannels.forumList, input),
+  forumGet: (postId: string, replyCursor?: number): Promise<ForumPostView | null> =>
+    ipcRenderer.invoke(IpcChannels.forumGet, postId, replyCursor),
+  forumCreate: (input: ForumCreateInput): Promise<ForumResult<ForumPostView>> =>
+    ipcRenderer.invoke(IpcChannels.forumCreate, input),
+  forumReply: (postId: string, input: ForumReplyInput): Promise<ForumResult<ForumPostView>> =>
+    ipcRenderer.invoke(IpcChannels.forumReply, postId, input),
+  forumEdit: (kind: 'post' | 'reply', id: string, body: string, title?: string): Promise<ForumResult<null>> =>
+    ipcRenderer.invoke(IpcChannels.forumEdit, kind, id, body, title),
+  forumRemove: (kind: 'post' | 'reply', id: string): Promise<ForumResult<null>> =>
+    ipcRenderer.invoke(IpcChannels.forumRemove, kind, id),
+  forumReact: (kind: 'post' | 'reply', id: string, emoji: ForumEmoji | null): Promise<ForumResult<null>> =>
+    ipcRenderer.invoke(IpcChannels.forumReact, kind, id, emoji),
+  forumHide: (postId: string, hidden: boolean): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.forumHide, postId, hidden),
+  forumBlock: (authorKey: string, blocked: boolean): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.forumBlock, authorKey, blocked),
+  forumBlocks: (): Promise<string[]> => ipcRenderer.invoke(IpcChannels.forumBlocks),
+  forumMarkRead: (postId: string): Promise<void> =>
+    ipcRenderer.invoke(IpcChannels.forumMarkRead, postId),
+  forumView: (postId: string): Promise<number> =>
+    ipcRenderer.invoke(IpcChannels.forumView, postId),
+  forumSearch: (query: string): Promise<ForumSearchHit[]> =>
+    ipcRenderer.invoke(IpcChannels.forumSearch, query),
+  forumUnread: (): Promise<number> => ipcRenderer.invoke(IpcChannels.forumUnread),
+  forumPickMedia: (): Promise<ForumMediaPick[] | null> =>
+    ipcRenderer.invoke(IpcChannels.forumPickMedia),
+  forumAttachMedia: (attachmentId: string): Promise<ForumResult<null>> =>
+    ipcRenderer.invoke(IpcChannels.forumAttachMedia, attachmentId),
+  onForumChanged: (listener: () => void): (() => void) =>
+    subscribe(IpcEvents.forumChanged, listener),
   onPiEvent: (listener) => subscribe<PiEvent>(IpcEvents.piEvent, listener),
 
   listAgentTasks: (limit?: number): Promise<AgentTaskView[]> =>

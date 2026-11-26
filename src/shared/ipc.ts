@@ -7,6 +7,8 @@ import type { NudgeStyle, Platform, PresenceStatus, ShareDenyReason, ShareEntry,
 import type { WorkTaskAssignmentState, WorkTaskDeliveryState, WorkTaskStatus } from './work-task'
 import type { PkGame, PkRefView } from './pk'
 import type { DuelAction, DuelCommandResult, DuelStateEvent, DuelView } from './duel'
+import type { ForumBoard, ForumEmoji, ForumIdentity } from './forum'
+export type { ForumBoard, ForumEmoji, ForumIdentity } from './forum'
 import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult, ScreenMark, ScreenCursorMark } from './remote-view'
 export interface RecordingSource { id: string; name: string; thumbnail: string; appIcon: string }
 export interface RecordingStart { id: string; path: string }
@@ -216,6 +218,22 @@ export const IpcChannels = {
   piListSessions: 'pi:list-sessions',
   piNewSession: 'pi:new-session',
   piSwitchSession: 'pi:switch-session',
+  forumList: 'forum:list',
+  forumGet: 'forum:get',
+  forumCreate: 'forum:create',
+  forumReply: 'forum:reply',
+  forumEdit: 'forum:edit',
+  forumRemove: 'forum:remove',
+  forumReact: 'forum:react',
+  forumHide: 'forum:hide',
+  forumBlock: 'forum:block',
+  forumBlocks: 'forum:blocks',
+  forumMarkRead: 'forum:mark-read',
+  forumView: 'forum:view',
+  forumSearch: 'forum:search',
+  forumUnread: 'forum:unread',
+  forumPickMedia: 'forum:pick-media',
+  forumAttachMedia: 'forum:attach-media',
   piSetModel: 'pi:set-model',
   piSetThinking: 'pi:set-thinking',
   piMagpieModels: 'pi:magpie-models',
@@ -319,6 +337,7 @@ export const IpcEvents = {
   updatePackageReady: 'update:package-ready',
   /** Pi 编程会话的流式事件。 */
   piEvent: 'pi:event',
+  forumChanged: 'forum:changed',
   /** 输入中提示：对方开始输入（决议 #321），短时展示由渲染层超时收尾 */
   typing: 'typing:incoming',
   /** 文件柜窗口已开着时再次请求打开某位同事的柜子（决议 #283） */
@@ -550,6 +569,123 @@ export type PiEvent =
   | { type: 'settled'; aborted: boolean }
   | { type: 'error'; message: string }
   | { type: 'status'; message: string }
+
+
+// ——— 小树林论坛：本机视图与命令契约（渲染层只读投影） ———
+
+export interface ForumAttachmentView {
+  id: string
+  kind: 'image' | 'video'
+  name: string
+  mime: string
+  size: number
+  width?: number
+  height?: number
+  durationMs?: number
+  /** 本机是否已缓存；未缓存时界面显示占位与「点击加载」。 */
+  cacheState: 'missing' | 'fetching' | 'ready' | 'failed'
+  /** 缓存完成后的本地路径；渲染层用 forum-media://<id> 取图。 */
+  localPath: string | null
+}
+
+export interface ForumReactionView {
+  emoji: ForumEmoji
+  count: number
+  actors: Array<{ displayName: string; identity: ForumIdentity }>
+  mine: boolean
+}
+
+export interface ForumPostSummaryView {
+  id: string
+  board: ForumBoard
+  title: string
+  excerpt: string
+  identity: ForumIdentity
+  displayName: string
+  replyCount: number
+  likeCount: number
+  viewCount: number
+  updatedAt: number
+  lastReplyTs: number
+  unread: boolean
+}
+
+export interface ForumReplyView {
+  id: string
+  postId: string
+  body: string
+  identity: ForumIdentity
+  displayName: string
+  replyToSeq: number | null
+  revision: number
+  createdAt: number
+  updatedAt: number
+  isMine: boolean
+  attachments: ForumAttachmentView[]
+  reactions: ForumReactionView[]
+}
+
+export interface ForumPostView {
+  id: string
+  board: ForumBoard
+  title: string
+  body: string
+  identity: ForumIdentity
+  displayName: string
+  revision: number
+  createdAt: number
+  updatedAt: number
+  isMine: boolean
+  likeCount: number
+  viewCount: number
+  attachments: ForumAttachmentView[]
+  reactions: ForumReactionView[]
+  replies: ForumReplyView[]
+  hasMoreReplies: boolean
+}
+
+export interface ForumCreateInput {
+  board: ForumBoard
+  title: string
+  body: string
+  identity: ForumIdentity
+  aliasId?: string
+  aliasName?: string
+  attachments?: Array<{ path: string; name: string }>
+}
+
+export interface ForumReplyInput {
+  body: string
+  identity: ForumIdentity
+  aliasId?: string
+  aliasName?: string
+  replyToSeq?: number
+  attachments?: Array<{ path: string; name: string }>
+}
+
+export interface ForumListInput {
+  board?: ForumBoard
+  sort: 'latest' | 'active' | 'mine' | 'replied'
+  cursor?: string
+  limit?: number
+}
+
+export interface ForumSearchHit {
+  postId: string
+  title: string
+  board: ForumBoard
+  snippet: string
+}
+
+export interface ForumMediaPick {
+  path: string
+  name: string
+  kind: 'image' | 'video'
+  size: number
+  mime: string
+}
+
+export type ForumResult<T> = { ok: true; value: T } | { ok: false; error: string }
 
 /** 本机 ACP Agent 来源：启动扫描命中的目录类型或用户手动指定。 */
 export type AgentSource = 'path' | 'windows-dir' | 'manual'
@@ -1990,6 +2126,25 @@ export interface PantryApi {
   onAgentPermissionResolved(listener: (event: AgentPermissionResolvedEvent) => void): () => void
   onAgentExit(listener: (event: AgentExitEvent) => void): () => void
   onAgentError(listener: (event: AgentErrorEvent) => void): () => void
+
+  // ——— 小树林论坛 ———
+  forumList(input: ForumListInput): Promise<ForumPostSummaryView[]>
+  forumGet(postId: string, replyCursor?: number): Promise<ForumPostView | null>
+  forumCreate(input: ForumCreateInput): Promise<ForumResult<ForumPostView>>
+  forumReply(postId: string, input: ForumReplyInput): Promise<ForumResult<ForumPostView>>
+  forumEdit(kind: 'post' | 'reply', id: string, body: string, title?: string): Promise<ForumResult<null>>
+  forumRemove(kind: 'post' | 'reply', id: string): Promise<ForumResult<null>>
+  forumReact(kind: 'post' | 'reply', id: string, emoji: ForumEmoji | null): Promise<ForumResult<null>>
+  forumHide(postId: string, hidden: boolean): Promise<void>
+  forumBlock(authorKey: string, blocked: boolean): Promise<void>
+  forumBlocks(): Promise<string[]>
+  forumMarkRead(postId: string): Promise<void>
+  forumView(postId: string): Promise<number>
+  forumSearch(query: string): Promise<ForumSearchHit[]>
+  forumUnread(): Promise<number>
+  forumPickMedia(): Promise<ForumMediaPick[] | null>
+  forumAttachMedia(attachmentId: string): Promise<ForumResult<null>>
+  onForumChanged(listener: () => void): () => void
 
   // ——— Pi 编程（独立于 ACP Agent） ———
   pickPiProject(): Promise<string | null>
