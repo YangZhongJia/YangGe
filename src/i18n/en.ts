@@ -1526,7 +1526,6 @@ const english: Record<string, string> = {
   "{0} 分钟前": "{0} min ago",
   "另有 {0} 行未展开，可看下方输入参数": "{0} more lines not shown; see the raw arguments below",
   "上下文用量": "Context usage",
-  "展开剩余 {0} 行": "Show {0} more lines",
   "缓存读取": "Cache read",
   "缓存写入": "Cache write",
   "命中 {0}%": "{0}% hit rate",

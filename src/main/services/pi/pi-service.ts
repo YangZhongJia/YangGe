@@ -1,3 +1,5 @@
+import { extractToolEditPreview } from '../../../shared/tool-edit'
+import type { ToolEditPreview } from '../../../shared/tool-edit'
 import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, delimiter, extname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
@@ -702,7 +704,7 @@ export class PiService {
       }
 
       // 先从 assistant 的 toolCall block 建立参数表，工具结果本身不带参数。
-      const calls = new Map<string, { name: string; args: string }>()
+      const calls = new Map<string, { name: string; args: string; editPreview?: ToolEditPreview }>()
       for (const entry of active) {
         const rawMessage = entry.message
         if (
@@ -718,9 +720,12 @@ export class PiService {
           if (typeof rawBlock !== 'object' || rawBlock === null) continue
           const block = rawBlock as Record<string, unknown>
           if (block.type !== 'toolCall' || typeof block.id !== 'string') continue
+          const callName = typeof block.name === 'string' ? block.name : 'tool'
           calls.set(block.id, {
-            name: typeof block.name === 'string' ? block.name : 'tool',
-            args: argsPreview(block.arguments)
+            name: callName,
+            args: argsPreview(block.arguments),
+            // 截断前算好：argsPreview 末尾会加 …，之后 JSON.parse 必失败。
+            editPreview: extractToolEditPreview(callName, block.arguments) ?? undefined
           })
         }
       }
@@ -763,7 +768,8 @@ export class PiService {
               : call?.name ?? 'tool',
           args: call?.args ?? '',
           result: formatToolResult(message),
-          state: message.isError === true ? 'error' : 'done'
+          state: message.isError === true ? 'error' : 'done',
+          editPreview: call?.editPreview
         })
       }
       return history

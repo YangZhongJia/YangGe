@@ -49,6 +49,21 @@ describe('toolEditPreview', () => {
     expect(preview?.newText).toBe('  if (x) {\n    z()\n  }')
   })
 
+  it('args 被截断成 … 后仍能用预置的 editPreview', () => {
+    // 真实链路：PiPane 把参数截成前 4000 字符 + …，JSON 已不可解析。
+    // 差异必须在截断前算好随条目带过来，否则「改动内容」整段消失。
+    const longText = Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n')
+    const truncated = JSON.stringify({ path: 'a.ts', old_string: longText, new_string: longText }).slice(0, 4000) + '…'
+    expect(toolEditPreview({ toolName: 'edit', args: truncated })).toBeNull()
+    expect(
+      toolEditPreview({
+        toolName: 'edit',
+        args: truncated,
+        editPreview: { path: 'a.ts', oldText: longText, newText: longText }
+      })
+    ).toEqual({ path: 'a.ts', oldText: longText, newText: longText })
+  })
+
   it('参数不是 JSON 时安全返回 null', () => {
     expect(toolEditPreview(tool('edit', 'not json'))).toBeNull()
   })

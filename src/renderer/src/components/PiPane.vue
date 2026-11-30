@@ -23,8 +23,10 @@ import {
   latestToolRun,
   primaryError,
   relativeTime,
+  toolEditPreview,
   toolStats,
-  type PiToolState
+  type PiToolState,
+  type ToolEditPreview
 } from '../utils/pi-tools'
 import { tr } from '../utils/i18n'
 
@@ -64,6 +66,8 @@ type Entry =
       durationMs?: number
       startedAt?: number
       state: PiToolState
+      /** 截断前算好的差异预览；args 截断后 JSON 不可解析，必须提前算。 */
+      editPreview?: ToolEditPreview
     }
   | { kind: 'thinking'; id: number; text: string; startedAt: number; durationMs?: number; done: boolean }
   | { kind: 'notice'; id: number; text: string; error: boolean }
@@ -291,7 +295,8 @@ function historyEntries(history: PiHistoryEntry[]): Entry[] {
         args: item.args,
         result: item.result,
         durationMs: item.durationMs,
-        state: item.state
+        state: item.state,
+        editPreview: item.editPreview
       }
     }
     return { kind: item.kind, id, text: item.text }
@@ -555,15 +560,19 @@ function onThinkingSlide(event: Event): void {
   const level = thinkingLevels.value[Number(input.value)]
   if (!level) return
   thinkingSelection.value = level
-  if (event.type === 'change') applyThinking(level)
+  // 提交期间不再 disabled（否则会丢焦点），改为忽略重复提交。
+  if (event.type === 'change' && !thinkingBusy.value) applyThinking(level)
 }
 
 function closePickers(): void {
   modelMenuOpen.value = false
+  usageOpen.value = false
 }
 
 async function openModelMenu(): Promise<void> {
   if (!models.value.length || !state.value?.running || busy.value || modelBusy.value || starting.value) return
+  // 键盘激活不会触发 pointerdown，必须显式互斥，否则两个浮层会叠在一起。
+  usageOpen.value = false
   modelMenuOpen.value = true
   modelSearch.value = ''
   const current = filteredModels.value.findIndex((model) => modelKey(model) === modelKey(state.value?.currentModel ?? null))
@@ -775,7 +784,14 @@ async function refreshSessions(): Promise<void> {
   }
 }
 
+function toggleUsageCard(): void {
+  if (!usageOpen.value) modelMenuOpen.value = false
+  usageOpen.value = !usageOpen.value
+}
+
 function applyPiState(next: PiStateView): void {
+  // 换项目/会话会整体替换 state；试管若仍标记展开，新会话的用量会「自己弹出来」。
+  usageOpen.value = false
   state.value = next
   entries.value = historyEntries(next.history)
   pendingImages.value = []
@@ -1032,14 +1048,21 @@ function handleEvent(event: PiEvent): void {
   }
   if (event.type === 'tool_start') {
     const id = nextId()
+    const args = toolPreview(event.args)
+    // 差异必须在截断前从完整参数里算：截断串以 … 结尾，JSON.parse 必失败。
+    const editPreview =
+      event.args && typeof event.args === 'object'
+        ? toolEditPreview({ toolName: event.toolName, args: JSON.stringify(event.args), editPreview: undefined }) ?? undefined
+        : undefined
     entries.value.push({
       kind: 'tool',
       id,
       toolCallId: event.toolCallId,
       toolName: event.toolName,
-      args: toolPreview(event.args),
+      args,
       startedAt: event.startedAt,
-      state: 'running'
+      state: 'running',
+      editPreview
     })
     expandedTools.value = new Set([...expandedTools.value, id])
     currentAssistantId.value = null
@@ -1814,9 +1837,10 @@ onBeforeUnmount(() => {
                   :max="Math.max(0, thinkingLevels.length - 1)"
                   step="1"
                   :value="thinkingIndex"
-                  :disabled="!state?.running || busy || thinkingBusy || starting"
+                  :disabled="!state?.running || busy || starting"
                   :aria-label="tr('思考程度')"
                   :aria-valuetext="thinkingLabel(thinkingLevels[thinkingIndex] ?? '')"
+                  :aria-busy="thinkingBusy"
                   :title="thinkingLabel(thinkingLevels[thinkingIndex] ?? '')"
                   @input="onThinkingSlide"
                   @change="onThinkingSlide"
@@ -1834,7 +1858,7 @@ onBeforeUnmount(() => {
                 aria-haspopup="dialog"
                 :aria-expanded="usageOpen"
                 :disabled="!usage"
-                @click="usageOpen = !usageOpen"
+                @click="toggleUsageCard"
                 @keydown.esc.prevent="usageOpen = false"
               >
                 <span class="context-label">{{ tr('上下文') }}</span>
@@ -2193,6 +2217,8 @@ onBeforeUnmount(() => {
 .slider-tick.current{box-shadow:0 0 0 2px var(--primary-weak)}
 .slider-input{position:absolute;inset:0;width:100%;height:100%;margin:0;background:transparent;cursor:pointer;appearance:none;-webkit-appearance:none}
 .slider-input:disabled{cursor:default;opacity:.6}
+.slider-input[aria-busy='true']{cursor:progress}
+.slider-input[aria-busy='true']::-webkit-slider-thumb{opacity:.7}
 .slider-input::-webkit-slider-runnable-track{height:100%;background:transparent}
 .slider-input::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;margin-top:1px;border:2px solid var(--bg-window);border-radius:50%;background:var(--primary);box-shadow:0 0 0 1px var(--primary);cursor:pointer}
 .slider-input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 1px var(--primary),0 0 0 4px var(--primary-weak)}

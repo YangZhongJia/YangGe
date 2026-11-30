@@ -8,6 +8,7 @@ import type { WorkTaskAssignmentState, WorkTaskDeliveryState, WorkTaskStatus } f
 import type { PkGame, PkRefView } from './pk'
 import type { DuelAction, DuelCommandResult, DuelStateEvent, DuelView } from './duel'
 import type { ForumBoard, ForumEmoji, ForumIdentity } from './forum'
+import type { ToolEditPreview } from './tool-edit'
 export type { ForumBoard, ForumEmoji, ForumIdentity } from './forum'
 import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult, ScreenMark, ScreenCursorMark } from './remote-view'
 export interface RecordingSource { id: string; name: string; thumbnail: string; appIcon: string }
@@ -516,7 +517,17 @@ export interface PiImageAttachment {
 export type PiHistoryEntry =
   | { kind: 'user'; text: string }
   | { kind: 'assistant'; text: string }
-  | { kind: 'tool'; toolCallId: string; toolName: string; args: string; result?: string; durationMs?: number; state: 'done' | 'error' }
+  | {
+      kind: 'tool'
+      toolCallId: string
+      toolName: string
+      args: string
+      result?: string
+      durationMs?: number
+      state: 'done' | 'error'
+      /** 截断前算好的差异预览；args 已截断，不能再解析。 */
+      editPreview?: ToolEditPreview
+    }
   | { kind: 'thinking'; text: string }
 
 /** Pi 会话文件；由主进程从真实 session JSONL 读取。 */

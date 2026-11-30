@@ -1,5 +1,7 @@
 // Pi 工具事件的纯展示模型。这里只做分类、摘要和计数，不理解或改写 Agent 行为。
 
+import { extractToolEditPreview, type ToolEditPreview } from '../../../shared/tool-edit'
+
 export type PiToolKind = 'bash' | 'python' | 'file' | 'network' | 'search' | 'other'
 export type PiToolState = 'running' | 'done' | 'error' | 'cancelled'
 
@@ -11,6 +13,11 @@ export interface PiToolLike {
   state: PiToolState
   durationMs?: number
   startedAt?: number
+  /**
+   * 差异预览。args 会被截断成「前 4000 字符 + …」，截断后 JSON 无法解析，
+   * 所以调用方必须在截断之前算好放进来；这里只是原样带过去。
+   */
+  editPreview?: ToolEditPreview
 }
 
 export interface PiToolStats {
@@ -213,42 +220,11 @@ export function activeTool(tools: PiToolLike[]): PiToolLike | null {
 
 export const TOOL_KIND_ORDER = KIND_ORDER
 
-/** 编辑类工具的参数里，旧/新文本可能用不同键名（各家 CLI 不统一）。 */
-const OLD_TEXT_KEYS = ['old_string', 'oldText', 'old_str', 'old', 'before', 'search', 'from']
-const NEW_TEXT_KEYS = ['new_string', 'newText', 'new_str', 'new', 'after', 'replace', 'to', 'content']
+/** 编辑差异的提取规则与主进程共用，这里只做「优先用预置结果」的包装。 */
+export type { ToolEditPreview }
 
-export interface ToolEditPreview {
-  /** 被改动的文件路径；取不到时为空串。 */
-  path: string
-  oldText: string
-  newText: string
-}
-
-/**
- * 取原文，只去掉结尾换行，不 trim 首行 —— 差异视图里缩进本身就是信息，
- * 用 firstString 会把第一行的缩进吃掉，让改动看起来比实际小。
- */
-function rawText(record: Record<string, unknown>, keys: string[]): string {
-  for (const key of keys) {
-    const value = record[key]
-    if (typeof value === 'string' && value.trim()) return value.replace(/\r\n/g, '\n').replace(/\n+$/, '')
-  }
-  return ''
-}
-
-/**
- * 从编辑类工具的参数里提取「旧文本 → 新文本」。
- * 只认成对的键：只有 old 没有 new 的命令（如 grep 的 pattern）不算编辑。
- * 取不到就返回 null，卡片照常显示原始参数，不做猜测。
- */
-export function toolEditPreview(tool: Pick<PiToolLike, 'toolName' | 'args'>): ToolEditPreview | null {
-  if (toolKind(tool.toolName) !== 'file') return null
-  const record = parseArgs(tool.args)
-  if (!record) return null
-  const oldText = rawText(record, OLD_TEXT_KEYS)
-  const newText = rawText(record, NEW_TEXT_KEYS)
-  if (!oldText && !newText) return null
-  // 纯新建文件：只有新内容，没有旧内容
-  const path = firstString(record, ['file_path', 'path', 'file'])
-  return { path, oldText, newText }
+export function toolEditPreview(tool: Pick<PiToolLike, 'toolName' | 'args' | 'editPreview'>): ToolEditPreview | null {
+  // args 被截断成「前 4000 字符 + …」后 JSON 不可解析，调用方会提前算好放进来。
+  if (tool.editPreview) return tool.editPreview
+  return extractToolEditPreview(tool.toolName, tool.args)
 }
