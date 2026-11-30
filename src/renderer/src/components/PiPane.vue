@@ -353,11 +353,10 @@ const transcriptEl = ref<HTMLElement | null>(null)
 const modelSelection = ref('')
 const thinkingSelection = ref('')
 const modelMenuOpen = ref(false)
-const thinkingMenuOpen = ref(false)
+const usageOpen = ref(false)
 const modelSearch = ref('')
 const modelSearchEl = ref<HTMLInputElement | null>(null)
 const modelActive = ref(0)
-const thinkingActive = ref(0)
 const modelBusy = ref(false)
 const thinkingBusy = ref(false)
 const magpieModels = ref<PiModelView[]>([])
@@ -437,6 +436,12 @@ const canSend = computed(
 )
 const usage = computed<PiUsageView | null>(() => state.value?.usage ?? null)
 const contextWindow = computed(() => state.value?.currentModel?.contextWindow || usage.value?.contextWindow || 0)
+function relativeTimeLabel(timestamp: number): string {
+  const value = relativeTime(timestamp, nowTick.value)
+  if (!value) return ''
+  return tr(value.source, value.params)
+}
+
 const contextPercent = computed(() => {
   if (!usage.value || contextWindow.value <= 0) return null
   return Math.max(0, Math.min(100, Math.round((usage.value.totalTokens / contextWindow.value) * 100)))
@@ -448,6 +453,38 @@ function tokenLabel(value: number): string {
 }
 const contextUsedLabel = computed(() => usage.value ? tokenLabel(usage.value.totalTokens) : '--')
 const contextWindowLabel = computed(() => contextWindow.value > 0 ? tokenLabel(contextWindow.value) : '--')
+/** 试管浮窗里的分段占比（相对上下文窗口）。 */
+const usageSegments = computed(() => {
+  const u = usage.value
+  if (!u || contextWindow.value <= 0) return null
+  const window = contextWindow.value
+  const clamp = (value: number) => Math.max(0, Math.min(1, value / window))
+  return {
+    input: clamp(u.input),
+    output: clamp(u.output),
+    cacheRead: clamp(u.cacheRead),
+    cacheWrite: clamp(u.cacheWrite),
+    free: Math.max(0, 1 - clamp(u.totalTokens))
+  }
+})
+/** 缓存命中率：读缓存占全部缓存读写 token 的比例。 */
+const cacheHitRate = computed(() => {
+  const u = usage.value
+  if (!u) return null
+  const total = u.cacheRead + u.cacheWrite
+  if (total <= 0) return null
+  return Math.round((u.cacheRead / total) * 100)
+})
+const contextRemainingLabel = computed(() => {
+  if (!usage.value || contextWindow.value <= 0) return '--'
+  return tokenLabel(Math.max(0, contextWindow.value - usage.value.totalTokens))
+})
+const usageCostLabel = computed(() => {
+  const cost = usage.value?.cost
+  if (cost === undefined || !Number.isFinite(cost)) return null
+  if (cost === 0) return '$0'
+  return cost < 0.01 ? `$${cost.toFixed(4)}` : `$${cost.toFixed(2)}`
+})
 const runningThinking = computed(() => [...entries.value].reverse().find((entry): entry is Extract<Entry, { kind: 'thinking' }> => entry.kind === 'thinking' && !entry.done) ?? null)
 const allTools = computed(() => entries.value.filter(isToolEntry))
 const currentTurnToolsList = computed(() => latestToolRun(entries.value, isToolEntry))
@@ -501,18 +538,32 @@ function modelMeta(model: PiModelView): string {
   return `${model.provider}/${model.id}`
 }
 
-function thinkingOptionLabel(level: string): string {
-  return level === 'off' ? tr('关闭思考') : `${tr('思考')} · ${thinkingLabel(level)}`
+/** 滑块位置：当前生效档位（拖动过程中用本地选择，避免等待 IPC 回来才动）。 */
+const thinkingIndex = computed(() => {
+  const level = thinkingSelection.value || state.value?.thinkingLevel || ''
+  const index = thinkingLevels.value.indexOf(level)
+  return index >= 0 ? index : 0
+})
+const thinkingFillPercent = computed(() => {
+  const max = thinkingLevels.value.length - 1
+  return max <= 0 ? 0 : (thinkingIndex.value / max) * 100
+})
+/** 拖动只改本地选择，松手（change）才提交，避免每移动一格都打一次 IPC。 */
+function onThinkingSlide(event: Event): void {
+  const input = event.target
+  if (!(input instanceof HTMLInputElement)) return
+  const level = thinkingLevels.value[Number(input.value)]
+  if (!level) return
+  thinkingSelection.value = level
+  if (event.type === 'change') applyThinking(level)
 }
 
 function closePickers(): void {
   modelMenuOpen.value = false
-  thinkingMenuOpen.value = false
 }
 
 async function openModelMenu(): Promise<void> {
   if (!models.value.length || !state.value?.running || busy.value || modelBusy.value || starting.value) return
-  thinkingMenuOpen.value = false
   modelMenuOpen.value = true
   modelSearch.value = ''
   const current = filteredModels.value.findIndex((model) => modelKey(model) === modelKey(state.value?.currentModel ?? null))
@@ -524,19 +575,6 @@ async function openModelMenu(): Promise<void> {
 function toggleModelMenu(): void {
   if (modelMenuOpen.value) modelMenuOpen.value = false
   else void openModelMenu()
-}
-
-function openThinkingMenu(): void {
-  if (!thinkingLevels.value.length || !state.value?.running || busy.value || thinkingBusy.value || starting.value) return
-  modelMenuOpen.value = false
-  thinkingMenuOpen.value = true
-  const current = thinkingLevels.value.indexOf(state.value?.thinkingLevel ?? '')
-  thinkingActive.value = Math.max(0, current)
-}
-
-function toggleThinkingMenu(): void {
-  if (thinkingMenuOpen.value) thinkingMenuOpen.value = false
-  else openThinkingMenu()
 }
 
 function moveModel(delta: number): void {
@@ -559,17 +597,6 @@ function applyModel(model: PiModelView): void {
   void changeModel()
 }
 
-function moveThinking(delta: number): void {
-  if (!thinkingMenuOpen.value || !thinkingLevels.value.length) return
-  const size = thinkingLevels.value.length
-  thinkingActive.value = (thinkingActive.value + delta + size) % size
-}
-
-function chooseActiveThinking(): void {
-  const level = thinkingLevels.value[thinkingActive.value]
-  if (level) applyThinking(level)
-}
-
 function applyThinking(level: string): void {
   thinkingSelection.value = level
   closePickers()
@@ -580,7 +607,7 @@ function onPickerPointerDown(event: PointerEvent): void {
   const target = event.target
   if (!(target instanceof Element)) return
   if (!target.closest('.model-picker')) modelMenuOpen.value = false
-  if (!target.closest('.thinking-picker')) thinkingMenuOpen.value = false
+  if (!target.closest('.usage-picker')) usageOpen.value = false
 }
 
 function nextId(): number {
@@ -1526,7 +1553,7 @@ onBeforeUnmount(() => {
             <span class="session-mark" aria-hidden="true"></span>
             <span class="session-copy">
               <span class="session-title">{{ item.title }}</span>
-              <span class="session-meta">{{ relativeTime(item.createdAt, nowTick) }}</span>
+              <span class="session-meta">{{ relativeTimeLabel(item.createdAt) }}</span>
             </span>
           </button>
           <p v-if="sessionsLoading" class="side-empty-line">{{ tr('正在读取会话…') }}</p>
@@ -1766,52 +1793,89 @@ onBeforeUnmount(() => {
                 </div>
               </div>
             </div>
-            <div v-if="thinkingLevels.length" class="picker thinking-picker">
+            <div v-if="thinkingLevels.length" class="thinking-slider">
+              <span class="ctl-caption">{{ tr('思考') }}</span>
+              <div class="slider-track">
+                <div class="slider-rail" aria-hidden="true">
+                  <span class="slider-fill" :style="{ width: `${thinkingFillPercent}%` }" />
+                </div>
+                <span
+                  v-for="(level, index) in thinkingLevels"
+                  :key="level"
+                  class="slider-tick"
+                  :class="{ passed: index <= thinkingIndex, current: level === state?.thinkingLevel }"
+                  :style="{ left: `${(index / Math.max(1, thinkingLevels.length - 1)) * 100}%` }"
+                  aria-hidden="true"
+                />
+                <input
+                  class="slider-input"
+                  type="range"
+                  min="0"
+                  :max="Math.max(0, thinkingLevels.length - 1)"
+                  step="1"
+                  :value="thinkingIndex"
+                  :disabled="!state?.running || busy || thinkingBusy || starting"
+                  :aria-label="tr('思考程度')"
+                  :aria-valuetext="thinkingLabel(thinkingLevels[thinkingIndex] ?? '')"
+                  :title="thinkingLabel(thinkingLevels[thinkingIndex] ?? '')"
+                  @input="onThinkingSlide"
+                  @change="onThinkingSlide"
+                />
+              </div>
+              <span class="slider-value">{{ thinkingSelection ? thinkingLabel(thinkingSelection) : tr('程度') }}</span>
+            </div>
+            <span class="composer-spacer" aria-hidden="true"></span>
+            <div class="usage-picker">
               <button
-                class="ctl picker-trigger thinking-trigger"
+                class="context-inline"
                 type="button"
-                :disabled="!state?.running || busy || thinkingBusy || starting"
-                :title="tr('思考程度')"
-                :aria-label="tr('思考程度')"
-                aria-haspopup="listbox"
-                :aria-expanded="thinkingMenuOpen"
-                @click="toggleThinkingMenu"
-                @keydown.down.prevent="thinkingMenuOpen ? moveThinking(1) : openThinkingMenu()"
-                @keydown.up.prevent="thinkingMenuOpen ? moveThinking(-1) : openThinkingMenu()"
-                @keydown.enter.prevent="thinkingMenuOpen ? chooseActiveThinking() : toggleThinkingMenu()"
-                @keydown.esc.prevent="closePickers"
+                :title="tr('上下文：{0} / {1}', { 0: contextUsedLabel, 1: contextWindowLabel })"
+                :aria-label="tr('上下文用量')"
+                aria-haspopup="dialog"
+                :aria-expanded="usageOpen"
+                :disabled="!usage"
+                @click="usageOpen = !usageOpen"
+                @keydown.esc.prevent="usageOpen = false"
               >
-                <span class="ctl-caption">{{ tr('思考') }}</span>
-                <span class="picker-value">
-                  {{ thinkingSelection ? thinkingLabel(thinkingSelection) : tr('程度') }}
-                </span>
-                <PantryIcon name="chevron-down" :size="13" />
+                <span class="context-label">{{ tr('上下文') }}</span>
+                <strong>{{ contextUsedLabel }} / {{ contextWindowLabel }}</strong>
+                <small v-if="contextPercent !== null" class="context-percent">{{ contextPercent }}%</small>
               </button>
-              <div v-if="thinkingMenuOpen" class="picker-menu thinking-menu" role="listbox" :aria-label="tr('思考程度')">
-                <div class="picker-list">
-                  <button
-                    v-for="(level, index) in thinkingLevels"
-                    :key="level"
-                    type="button"
-                    class="picker-option"
-                    :class="{ active: index === thinkingActive, selected: level === state?.thinkingLevel }"
-                    role="option"
-                    :aria-selected="level === state?.thinkingLevel"
-                    @mouseenter="thinkingActive = index"
-                    @click="applyThinking(level)"
-                  >
-                    <span class="picker-option-text"><strong>{{ thinkingOptionLabel(level) }}</strong></span>
-                    <PantryIcon v-if="level === state?.thinkingLevel" name="check" :size="13" />
-                  </button>
+              <div v-if="usageOpen && usage" class="usage-card" role="dialog" :aria-label="tr('上下文用量')">
+                <div class="usage-bar" aria-hidden="true">
+                  <i class="seg input" :style="{ flexGrow: usageSegments?.input ?? 0 }" />
+                  <i class="seg output" :style="{ flexGrow: usageSegments?.output ?? 0 }" />
+                  <i class="seg cache" :style="{ flexGrow: usageSegments?.cacheRead ?? 0 }" />
+                  <i class="seg write" :style="{ flexGrow: usageSegments?.cacheWrite ?? 0 }" />
+                  <i class="seg free" :style="{ flexGrow: usageSegments?.free ?? 1 }" />
+                </div>
+                <dl class="usage-rows">
+                  <div class="usage-row">
+                    <dt><i class="dot input" />{{ tr('输入') }}</dt>
+                    <dd>{{ tokenLabel(usage.input) }}</dd>
+                  </div>
+                  <div class="usage-row">
+                    <dt><i class="dot output" />{{ tr('输出') }}</dt>
+                    <dd>{{ tokenLabel(usage.output) }}</dd>
+                  </div>
+                  <div class="usage-row">
+                    <dt><i class="dot cache" />{{ tr('缓存读取') }}</dt>
+                    <dd>
+                      {{ tokenLabel(usage.cacheRead) }}
+                      <small v-if="cacheHitRate !== null" class="usage-hit">{{ tr('命中 {0}%', { 0: cacheHitRate }) }}</small>
+                    </dd>
+                  </div>
+                  <div class="usage-row">
+                    <dt><i class="dot write" />{{ tr('缓存写入') }}</dt>
+                    <dd>{{ tokenLabel(usage.cacheWrite) }}</dd>
+                  </div>
+                </dl>
+                <div class="usage-foot">
+                  <span>{{ tr('剩余 {0}', { 0: contextRemainingLabel }) }}</span>
+                  <span v-if="usageCostLabel" class="usage-cost">{{ usageCostLabel }}</span>
                 </div>
               </div>
             </div>
-            <span class="composer-spacer" aria-hidden="true"></span>
-            <span class="context-inline" :title="tr('上下文：{0} / {1}', { 0: contextUsedLabel, 1: contextWindowLabel })">
-              <span class="context-label">{{ tr('上下文') }}</span>
-              <strong>{{ contextUsedLabel }} / {{ contextWindowLabel }}</strong>
-              <small v-if="contextPercent !== null" class="context-percent">{{ contextPercent }}%</small>
-            </span>
             <div v-if="busy" class="append-mode" role="group" :aria-label="tr('追加方式')">
               <button type="button" :class="{ active: appendMode === 'followUp' }" :title="tr('当前任务结束后执行')" @click="setAppendMode('followUp')">{{ tr('排队') }}</button>
               <button type="button" :class="{ active: appendMode === 'steer' }" :title="tr('尽快改变 Agent 当前方向')" @click="setAppendMode('steer')">{{ tr('引导') }}</button>
@@ -2118,10 +2182,24 @@ onBeforeUnmount(() => {
 .picker-trigger .pantry-icon{flex:0 0 auto;color:var(--text-3)}
 .picker-value{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .model-trigger{width:min(240px,42vw);max-width:240px}
-.thinking-trigger{width:auto;max-width:150px}
+.thinking-slider{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;min-width:0;height:28px;padding:0 9px 0 7px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--bg-input)}
+.thinking-slider .ctl-caption{padding-right:6px}
+.thinking-slider:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-weak)}
+.slider-track{position:relative;display:flex;align-items:center;width:74px;height:14px;flex:0 0 auto}
+.slider-rail{position:absolute;left:0;right:0;top:50%;height:3px;margin-top:-1.5px;border-radius:2px;background:var(--line);overflow:hidden}
+.slider-fill{display:block;height:100%;border-radius:2px;background:var(--primary);transition:width 120ms ease}
+.slider-tick{position:absolute;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:var(--bg-input);border:1px solid var(--line);pointer-events:none}
+.slider-tick.passed{border-color:var(--primary);background:var(--primary)}
+.slider-tick.current{box-shadow:0 0 0 2px var(--primary-weak)}
+.slider-input{position:absolute;inset:0;width:100%;height:100%;margin:0;background:transparent;cursor:pointer;appearance:none;-webkit-appearance:none}
+.slider-input:disabled{cursor:default;opacity:.6}
+.slider-input::-webkit-slider-runnable-track{height:100%;background:transparent}
+.slider-input::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;margin-top:1px;border:2px solid var(--bg-window);border-radius:50%;background:var(--primary);box-shadow:0 0 0 1px var(--primary);cursor:pointer}
+.slider-input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 1px var(--primary),0 0 0 4px var(--primary-weak)}
+.slider-value{min-width:34px;flex:0 0 auto;color:var(--text-2);font-size:9px;font-weight:650;white-space:nowrap}
+@media(prefers-reduced-motion:reduce){.slider-fill{transition:none}}
 .picker-menu{position:absolute;left:0;bottom:calc(100% + 8px);z-index:30;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--bg-window);box-shadow:var(--shadow-float);animation:picker-in 120ms ease-out}
 .model-menu{width:min(340px,calc(100vw - 96px))}
-.thinking-menu{width:180px}
 .picker-search{display:flex;align-items:center;gap:7px;padding:8px 10px;border-bottom:1px solid var(--line);color:var(--text-3)}
 .picker-search input{width:100%;min-width:0;height:26px;padding:0;border:0;background:transparent;color:var(--text-1);font:inherit;font-size:var(--xs);outline:none}
 .picker-search input::placeholder{color:var(--text-placeholder)}
@@ -2151,7 +2229,7 @@ onBeforeUnmount(() => {
 .radio input{accent-color:var(--primary)}
 .runtime-line{display:flex;align-items:center;gap:8px;padding:8px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg-list)}
 .runtime-line>i{width:6px;height:6px;flex-shrink:0;border-radius:50%;background:var(--online)}
-.runtime-line.missing{border-color:color-mix(in srgb,var(--away) 30%,var(--line));background:var(--bg-list)}
+.runtime-line.missing{border-color:var(--away);background:var(--bg-list)}
 .runtime-line.missing>i{background:var(--away)}
 .runtime-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
 .runtime-copy strong{font-size:var(--xs);font-weight:600;color:var(--text-1)}
@@ -2260,7 +2338,7 @@ onBeforeUnmount(() => {
 .status i{width:5px;height:5px}
 .status.running{background:var(--primary-weak);color:var(--primary)}
 .status.running i{background:var(--primary);animation:activity-pulse 1.2s ease-in-out infinite}
-.status.error{background:color-mix(in srgb,var(--danger) 8%,var(--bg-list));color:var(--danger)}
+.status.error{background:var(--danger-weak);color:var(--danger)}
 .status.error i{background:var(--danger)}
 .status.idle{color:var(--text-3)}
 .status.idle i{background:var(--online)}
@@ -2281,7 +2359,7 @@ onBeforeUnmount(() => {
 .welcome h2{color:var(--text-1);font-size:15px}
 .welcome p{font-size:11px}
 .welcome .hint{color:var(--text-3);font-size:10px}
-.entry-user{display:flex;flex-direction:column;align-items:flex-end;gap:3px;max-width:min(78%,650px);align-self:flex-end;padding:8px 11px;border:1px solid color-mix(in srgb,var(--primary) 12%,var(--line));border-radius:11px 11px 3px 11px;background:var(--primary-weak);color:var(--text-1);font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.entry-user{display:flex;flex-direction:column;align-items:flex-end;gap:3px;max-width:min(78%,650px);align-self:flex-end;padding:8px 11px;border:1px solid var(--primary-border);border-radius:11px 11px 3px 11px;background:var(--primary-weak);color:var(--text-1);font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
 .entry-user-text{white-space:pre-wrap}
 .entry-images{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px;max-width:100%}
 .entry-images img{display:block;max-width:220px;max-height:160px;border-radius:7px;border:1px solid var(--line);object-fit:cover}
@@ -2291,7 +2369,7 @@ onBeforeUnmount(() => {
 .thinking-card{max-width:100%}
 .entry-notice{padding:7px 9px;border-radius:7px;font-size:11px}
 .thinking-card{border-radius:8px;background:var(--bg-list);box-shadow:none}
-.thinking-card.running{background:color-mix(in srgb,var(--primary) 4%,var(--bg-list))}
+.thinking-card.running{background:var(--primary-weak)}
 .thinking-head{padding:6px 8px}
 .thinking-title{font-size:11px;font-weight:600}
 .thinking-body{font-size:10px;line-height:1.55;max-height:220px;padding:7px 9px}
@@ -2329,6 +2407,28 @@ onBeforeUnmount(() => {
 .context-inline .context-label{flex:0 0 auto;color:var(--text-3);font-size:9px}
 .context-inline strong{color:var(--text-2);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:9px;font-weight:600;font-variant-numeric:tabular-nums}
 .context-inline .context-percent{flex:0 0 auto;color:var(--primary);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:9px;font-weight:650;font-variant-numeric:tabular-nums}
+.usage-picker{position:relative;flex:0 0 auto;min-width:0}
+.usage-picker .context-inline{padding:2px 6px;border:1px solid transparent;border-radius:var(--radius-pill);background:transparent;color:var(--text-3);font:inherit;font-size:9px;cursor:pointer}
+.usage-picker .context-inline:hover:enabled{border-color:var(--line);background:var(--bg-list)}
+.usage-picker .context-inline:disabled{cursor:default;opacity:.7}
+.usage-card{position:absolute;right:0;bottom:calc(100% + 6px);z-index:40;width:236px;padding:10px;border:1px solid var(--line);border-radius:var(--radius-panel);background:var(--bg-window);box-shadow:var(--shadow-float)}
+.usage-bar{display:flex;gap:2px;height:6px;margin-bottom:9px;border-radius:3px;overflow:hidden;background:var(--bg-list)}
+.usage-bar .seg{flex:0 1 auto;min-width:0;border-radius:2px}
+.usage-bar .seg.free{flex:1 1 auto;background:var(--line)}
+.usage-bar .seg.input,.usage-rows .dot.input{background:var(--primary)}
+.usage-bar .seg.output,.usage-rows .dot.output{background:var(--online)}
+.usage-bar .seg.cache,.usage-rows .dot.cache{background:var(--away,#e8a13c)}
+.usage-bar .seg.write,.usage-rows .dot.write{background:var(--text-3)}
+.usage-rows{display:flex;flex-direction:column;gap:5px;margin:0}
+.usage-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.usage-row dt{display:inline-flex;align-items:center;gap:6px;color:var(--text-3);font-size:10px}
+.usage-row dd{margin:0;color:var(--text-1);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:10px;font-weight:600;font-variant-numeric:tabular-nums}
+.usage-rows .dot{width:6px;height:6px;flex:0 0 6px;border-radius:50%}
+.usage-hit{margin-left:4px;color:var(--online);font-size:9px;font-weight:600}
+.usage-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid var(--line);color:var(--text-3);font-size:10px}
+.usage-cost{color:var(--text-2);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:600;font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:no-preference){.usage-card{animation:usage-card-in 120ms ease-out}}
+@keyframes usage-card-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 .composer-bar .ctl{display:inline-flex;align-items:center;gap:5px;height:28px;min-width:0;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg-window);color:var(--text-2);font-size:11px;box-shadow:0 1px 1px rgba(0,0,0,.02);transition:background 140ms ease,color 140ms ease,border-color 140ms ease}
 .composer-bar .ctl:hover:enabled{border-color:var(--line-strong,var(--line));background:var(--bg-window);color:var(--text-1)}
 .composer-bar .ctl:disabled{opacity:.6;cursor:default}
@@ -2336,10 +2436,9 @@ onBeforeUnmount(() => {
 .ctl-caption{flex:0 0 auto;padding-right:5px;border-right:1px solid var(--line);color:var(--text-3);font-size:9px;font-weight:650;letter-spacing:.03em}
 .composer-bar .picker-trigger{padding:0 7px}
 .model-trigger{width:min(220px,32vw);max-width:220px}
-.thinking-trigger{max-width:132px}
 .composer-bar .send-btn{height:29px;min-width:62px;padding:0 13px;font-size:11px}
-.send-btn.append{border:1px solid color-mix(in srgb,var(--primary) 24%,var(--line));background:var(--primary-weak);color:var(--primary)}
-.send-btn.append:hover:not(:disabled){background:color-mix(in srgb,var(--primary) 12%,var(--bg-window))}
+.send-btn.append{border:1px solid var(--primary-border);background:var(--primary-weak);color:var(--primary)}
+.send-btn.append:hover:not(:disabled){border-color:var(--primary);background:var(--primary-weak)}
 .send-btn.stop{border:1px solid var(--line);background:var(--bg-window);color:var(--text-2)}
 .append-mode{display:inline-flex;align-items:center;flex:0 0 auto;padding:2px;border:1px solid var(--line);border-radius:6px;background:var(--bg-window)}
 .append-mode button{height:20px;padding:0 5px;border:0;border-radius:4px;background:transparent;color:var(--text-3);font:inherit;font-size:9px;cursor:pointer}
@@ -2363,6 +2462,6 @@ onBeforeUnmount(() => {
 .primary-btn.compact{width:auto;padding:0 14px}
 @media(max-width:1180px){.projects:not(.collapsed){flex-basis:208px}.composer-usage{display:none}.status{max-width:110px}}
 @media(max-width:1100px){.inspector-slot{display:none}}
-@media(max-width:900px){.projects:not(.collapsed){flex-basis:200px}.ws-head .ws-path{display:none}.composer-bar .thinking-picker{display:none}.task-queue{display:none}}
+@media(max-width:900px){.projects:not(.collapsed){flex-basis:200px}.ws-head .ws-path{display:none}.composer-bar .thinking-slider{display:none}.task-queue{display:none}}
 @media(prefers-reduced-motion:reduce){.projects,.entry-user,.back-to-bottom{transition:none;animation:none}}
 </style>

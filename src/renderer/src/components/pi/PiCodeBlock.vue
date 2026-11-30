@@ -619,7 +619,14 @@ html[data-theme='dark'] .pi-code.tone-error .head {
   max-height: 60vh;
   overflow: auto;
   padding: 7px 0;
-  background: #0f1a15;
+  /* 纯 CSS 滚动阴影：只有真正滚到顶/底时才消失，Chromium 108 支持这套
+     background-attachment 技法，不需要脚本监听 scroll。 */
+  background:
+    linear-gradient(#0f1a15 30%, rgba(15, 26, 21, 0)) center top / 100% 24px no-repeat local,
+    linear-gradient(rgba(15, 26, 21, 0), #0f1a15 70%) center bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0)) center top / 100% 7px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0)) center bottom / 100% 7px no-repeat scroll,
+    #0f1a15;
   color: #e3ece7;
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 12.5px;

@@ -12,6 +12,7 @@ import type {
 } from '../../../shared/ipc'
 import { useAgentStore } from '../stores/agent'
 import { tr } from '../utils/i18n'
+import { parseUnifiedDiff, type DiffFile } from '../utils/unified-diff'
 
 const store = useAgentStore()
 const mode = ref<'tasks' | 'chat'>('tasks')
@@ -27,6 +28,26 @@ const taskComposerEl = ref<HTMLElement | null>(null)
 const coordinatorAgentId = ref<string | null>(null)
 const teamAgentIds = ref<string[]>([])
 const applyConfirmed = ref(false)
+// 差异按文件折叠：默认全部展开，单个文件可收起；只记被收起的路径。
+const collapsedDiffFiles = ref<Set<string>>(new Set())
+const parsedDiff = computed(() => parseUnifiedDiff(store.taskDiff?.patch ?? ''))
+const diffTotals = computed(() => {
+  const parsed = parsedDiff.value
+  return { additions: parsed.additions, deletions: parsed.deletions }
+})
+function toggleDiffFile(path: string): void {
+  const next = new Set(collapsedDiffFiles.value)
+  if (next.has(path)) next.delete(path)
+  else next.add(path)
+  collapsedDiffFiles.value = next
+}
+function diffStatusLabel(file: DiffFile): string {
+  if (file.status === 'added') return tr('新增')
+  if (file.status === 'deleted') return tr('删除')
+  if (file.status === 'renamed') return tr('重命名')
+  if (file.status === 'binary') return tr('二进制')
+  return tr('修改')
+}
 const showAgentSettings = ref(false)
 const settingsAgentId = ref<string | null>(null)
 const settingsDisplayName = ref('')
@@ -773,15 +794,61 @@ onMounted(async () => {
                 <p class="eyebrow">FINAL DIFF</p>
                 <h2>{{ tr('最终差异') }}</h2>
               </div>
-              <span>{{ taskDiff.changedFiles.length }} {{ tr('个文件') }} · {{ Math.ceil(taskDiff.bytes / 1024) }} KB</span>
+              <div class="diff-totals">
+                <span>{{ taskDiff.changedFiles.length }} {{ tr('个文件') }} · {{ Math.ceil(taskDiff.bytes / 1024) }} KB</span>
+                <span class="diff-counts">
+                  <b class="add">+{{ diffTotals.additions }}</b>
+                  <b class="del">−{{ diffTotals.deletions }}</b>
+                </span>
+              </div>
             </header>
             <div v-if="taskDiff.truncated" class="notice notice-warn">
               {{ tr('差异过大，界面只展示前 16 MB；应用操作仍按完整补丁执行。') }}
             </div>
-            <div class="changed-files">
-              <code v-for="file in taskDiff.changedFiles" :key="file">{{ file }}</code>
+
+            <div v-if="parsedDiff.files.length" class="diff-files">
+              <article v-for="file in parsedDiff.files" :key="file.path" class="diff-file">
+                <button
+                  type="button"
+                  class="diff-file-head"
+                  :aria-expanded="!collapsedDiffFiles.has(file.path)"
+                  @click="toggleDiffFile(file.path)"
+                >
+                  <PantryIcon :name="collapsedDiffFiles.has(file.path) ? 'chevron-right' : 'chevron-down'" :size="13" />
+                  <span class="diff-file-path" :title="file.path">{{ file.path }}</span>
+                  <span class="diff-file-status" :class="file.status">{{ diffStatusLabel(file) }}</span>
+                  <span class="diff-counts">
+                    <b v-if="file.additions" class="add">+{{ file.additions }}</b>
+                    <b v-if="file.deletions" class="del">−{{ file.deletions }}</b>
+                  </span>
+                </button>
+
+                <div v-if="!collapsedDiffFiles.has(file.path)" class="diff-body">
+                  <p v-if="file.binary" class="diff-binary">{{ tr('二进制文件，无文本差异可预览。') }}</p>
+                  <template v-else>
+                    <div v-for="(hunk, hunkIndex) in file.hunks" :key="hunkIndex" class="diff-hunk">
+                      <p class="diff-hunk-head">
+                        <span>{{ hunk.header }}</span>
+                        <span v-if="hunk.section" class="diff-hunk-section">{{ hunk.section }}</span>
+                      </p>
+                      <div
+                        v-for="(line, lineIndex) in hunk.lines"
+                        :key="lineIndex"
+                        class="diff-line"
+                        :class="line.kind"
+                      >
+                        <span class="diff-gutter" aria-hidden="true">{{ line.oldLine ?? '' }}</span>
+                        <span class="diff-gutter" aria-hidden="true">{{ line.newLine ?? '' }}</span>
+                        <span class="diff-sign" aria-hidden="true">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ' }}</span>
+                        <span class="diff-text">{{ line.text || ' ' }}</span>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </article>
             </div>
-            <pre class="diff-code">{{ taskDiff.patch }}</pre>
+
+            <pre v-else class="diff-code">{{ taskDiff.patch }}</pre>
             <footer v-if="activeTask.status === 'completed'" class="apply-bar">
               <NCheckbox v-model:checked="applyConfirmed">
                 {{ tr('我已检查以上差异，并确认应用到源仓库') }}
@@ -2293,6 +2360,165 @@ onMounted(async () => {
   color: var(--text-2);
   background: var(--bg-list);
   border-radius: 5px;
+}
+
+/* ---------- 差异预览（按文件分组 + 行号 + 增删着色） ---------- */
+.diff-totals {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-3);
+  font-size: var(--font-xs);
+}
+
+.diff-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-counts b {
+  font-weight: 650;
+}
+
+.diff-counts .add { color: var(--online); }
+.diff-counts .del { color: var(--danger); }
+
+.diff-files {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.diff-file {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-list);
+  overflow: hidden;
+}
+
+.diff-file-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--font-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.diff-file-head:hover { background: var(--surface-hover); color: var(--text-1); }
+.diff-file-head .pantry-icon { flex: 0 0 auto; color: var(--text-3); }
+
+.diff-file-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--text-1);
+}
+
+.diff-file-status {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-selected);
+  color: var(--text-2);
+  font-size: 9px;
+  font-weight: 650;
+}
+
+.diff-file-status.added { color: var(--online); background: var(--online-weak); }
+.diff-file-status.deleted { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+
+.diff-body {
+  border-top: 1px solid var(--line);
+  max-height: 42vh;
+  overflow: auto;
+}
+
+.diff-binary {
+  margin: 0;
+  padding: 10px;
+  color: var(--text-3);
+  font-size: var(--font-xs);
+}
+
+.diff-hunk + .diff-hunk { border-top: 1px solid var(--line); }
+
+.diff-hunk-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 4px 10px;
+  background: var(--bg-window);
+  color: var(--text-3);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+}
+
+.diff-hunk-section {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-placeholder);
+}
+
+.diff-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff-line.add { background: var(--online-weak); }
+.diff-line.del { background: var(--danger-weak); }
+.diff-line.meta { color: var(--text-3); font-style: italic; }
+
+.diff-gutter {
+  flex: 0 0 34px;
+  padding: 0 4px;
+  color: var(--text-placeholder);
+  text-align: right;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-sign {
+  flex: 0 0 12px;
+  color: var(--text-3);
+  text-align: center;
+  user-select: none;
+}
+
+.diff-line.add .diff-sign { color: var(--online); }
+.diff-line.del .diff-sign { color: var(--danger); }
+
+.diff-text {
+  flex: 1;
+  min-width: 0;
+  padding-right: 10px;
+  color: var(--text-1);
+}
+
+.diff-line.add .diff-text,
+.diff-line.del .diff-text { color: var(--text-1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .diff-file-head { transition: none; }
 }
 
 .diff-code {

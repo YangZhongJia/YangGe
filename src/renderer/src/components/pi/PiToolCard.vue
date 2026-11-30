@@ -6,6 +6,7 @@ import {
   formatDuration,
   summarizeToolError,
   toolDescription,
+  toolEditPreview,
   toolKind,
   type PiToolKind,
   type PiToolLike,
@@ -72,7 +73,44 @@ const elapsedMs = computed(() => {
 })
 const durationText = computed(() => formatDuration(elapsedMs.value))
 
-const errorSummary = computed(() => (isError.value ? summarizeToolError(props.entry.result) : ''))
+// summarizeToolError 返回中文源串（可能是固定提示，也可能是工具原始日志）；
+// 固定提示走 tr()，原始日志没有译文时 tr() 原样返回。
+const errorSummary = computed(() => (isError.value ? tr(summarizeToolError(props.entry.result)) : ''))
+
+// 编辑类工具把「旧文本 → 新文本」渲染成行级差异：
+// 直接读参数里的成对字段，不推测命令意图；取不到就退回原始参数视图。
+const editPreview = computed(() => toolEditPreview(props.entry))
+/** 单侧最多渲染的行数：整文件重写可能上万行，全量建 DOM 会卡住渲染进程。 */
+const EDIT_LINE_LIMIT = 400
+const editLines = computed(() => {
+  const preview = editPreview.value
+  if (!preview) return []
+  const lines: Array<{ kind: 'del' | 'add'; text: string }> = []
+  const push = (text: string, kind: 'del' | 'add') => {
+    if (lines.length >= EDIT_LINE_LIMIT) return
+    lines.push({ kind, text })
+  }
+  for (const line of preview.oldText.split('\n')) push(line, 'del')
+  for (const line of preview.newText.split('\n')) push(line, 'add')
+  return lines
+})
+/** 被截断的行数；为 0 时不显示提示。 */
+const editTruncated = computed(() => {
+  const preview = editPreview.value
+  if (!preview) return 0
+  const total =
+    (preview.oldText ? preview.oldText.split('\n').length : 0) +
+    (preview.newText ? preview.newText.split('\n').length : 0)
+  return Math.max(0, total - editLines.value.length)
+})
+const editStats = computed(() => {
+  const preview = editPreview.value
+  if (!preview) return { additions: 0, deletions: 0 }
+  return {
+    additions: preview.newText ? preview.newText.split('\n').length : 0,
+    deletions: preview.oldText ? preview.oldText.split('\n').length : 0
+  }
+})
 
 const emptyOutputText = computed(() => {
   if (props.entry.state === 'running') return tr('工具运行中，暂无输出')
@@ -184,6 +222,26 @@ onBeforeUnmount(() => {
         </div>
         <p class="error-summary-text">{{ errorSummary }}</p>
       </div>
+
+      <section v-if="editPreview" class="block">
+        <div class="block-head">
+          <span>{{ tr('改动内容') }}</span>
+          <span class="edit-counts">
+            <b class="add">+{{ editStats.additions }}</b>
+            <b class="del">−{{ editStats.deletions }}</b>
+          </span>
+        </div>
+        <p v-if="editPreview.path" class="edit-path" :title="editPreview.path">{{ editPreview.path }}</p>
+        <div class="edit-diff">
+          <div v-for="(line, index) in editLines" :key="index" class="edit-line" :class="line.kind">
+            <span class="edit-sign" aria-hidden="true">{{ line.kind === 'add' ? '+' : '−' }}</span>
+            <span class="edit-text">{{ line.text || ' ' }}</span>
+          </div>
+          <p v-if="editTruncated" class="edit-more">
+            {{ tr('另有 {0} 行未展开，可看下方输入参数', { 0: editTruncated }) }}
+          </p>
+        </div>
+      </section>
 
       <section class="block">
         <div class="block-head">{{ tr('输入参数') }}</div>
@@ -418,12 +476,80 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 
+/* ---------- 编辑类工具的行级改动 ---------- */
+.block-head .edit-counts {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.edit-counts .add { color: var(--online); }
+.edit-counts .del { color: var(--danger); }
+
+.edit-path {
+  margin: 0 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+}
+
+.edit-diff {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-list);
+}
+
+.edit-line {
+  display: flex;
+  align-items: flex-start;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.edit-line.del { background: var(--danger-weak); }
+.edit-line.add { background: var(--online-weak); }
+
+.edit-sign {
+  flex: 0 0 14px;
+  text-align: center;
+  user-select: none;
+  color: var(--text-3);
+}
+
+.edit-line.del .edit-sign { color: var(--danger); }
+.edit-line.add .edit-sign { color: var(--online); }
+
+.edit-text {
+  flex: 1;
+  min-width: 0;
+  padding-right: 8px;
+  color: var(--text-1);
+}
+
+.edit-more {
+  margin: 0;
+  padding: 5px 8px;
+  border-top: 1px solid var(--line);
+  color: var(--text-3);
+  font-size: 10px;
+  text-align: center;
+}
+
 .error-summary {
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 6px 8px;
-  border: 1px solid color-mix(in srgb, var(--danger) 22%, var(--line));
+  border: 1px solid var(--danger-weak);
   border-radius: 6px;
   background: rgba(229, 72, 77, 0.06);
 }

@@ -95,6 +95,7 @@ export function toolDescription(tool: Pick<PiToolLike, 'toolName' | 'args'>): st
 /** 失败摘要仅取原始日志，不做“原因推测”；优先取常见错误行。 */
 export function summarizeToolError(result: string | undefined, maxChars = 260): string {
   const text = (result ?? '').replace(/\r\n?/g, '\n').trim()
+  // 返回中文源串，由调用方经 tr() 翻译；本模块保持无副作用。
   if (!text) return '工具返回失败，但没有输出错误日志。'
   const lines = text
     .split('\n')
@@ -185,14 +186,23 @@ export function formatBytes(value: number): string {
   return `${(value / 1024 / 1024).toFixed(1)} MB`
 }
 
-export function relativeTime(timestamp: number, now = Date.now()): string {
-  if (!Number.isFinite(timestamp) || timestamp <= 0) return ''
+/**
+ * 相对时间返回「模板 + 参数」，由调用方交给 tr() 翻译。
+ * 直接返回拼好的中文字符串会让英文界面漏翻。
+ */
+export interface RelativeTime {
+  source: string
+  params?: Record<string, number>
+}
+
+export function relativeTime(timestamp: number, now = Date.now()): RelativeTime | null {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return null
   const diff = Math.max(0, now - timestamp)
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`
-  return new Date(timestamp).toLocaleDateString()
+  if (diff < 60_000) return { source: '刚刚' }
+  if (diff < 3_600_000) return { source: '{0} 分钟前', params: { 0: Math.floor(diff / 60_000) } }
+  if (diff < 86_400_000) return { source: '{0} 小时前', params: { 0: Math.floor(diff / 3_600_000) } }
+  if (diff < 7 * 86_400_000) return { source: '{0} 天前', params: { 0: Math.floor(diff / 86_400_000) } }
+  return { source: new Date(timestamp).toLocaleDateString() }
 }
 
 /** 运行中工具优先展示，找不到时返回最后一个工具。 */
@@ -202,3 +212,43 @@ export function activeTool(tools: PiToolLike[]): PiToolLike | null {
 }
 
 export const TOOL_KIND_ORDER = KIND_ORDER
+
+/** 编辑类工具的参数里，旧/新文本可能用不同键名（各家 CLI 不统一）。 */
+const OLD_TEXT_KEYS = ['old_string', 'oldText', 'old_str', 'old', 'before', 'search', 'from']
+const NEW_TEXT_KEYS = ['new_string', 'newText', 'new_str', 'new', 'after', 'replace', 'to', 'content']
+
+export interface ToolEditPreview {
+  /** 被改动的文件路径；取不到时为空串。 */
+  path: string
+  oldText: string
+  newText: string
+}
+
+/**
+ * 取原文，只去掉结尾换行，不 trim 首行 —— 差异视图里缩进本身就是信息，
+ * 用 firstString 会把第一行的缩进吃掉，让改动看起来比实际小。
+ */
+function rawText(record: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return value.replace(/\r\n/g, '\n').replace(/\n+$/, '')
+  }
+  return ''
+}
+
+/**
+ * 从编辑类工具的参数里提取「旧文本 → 新文本」。
+ * 只认成对的键：只有 old 没有 new 的命令（如 grep 的 pattern）不算编辑。
+ * 取不到就返回 null，卡片照常显示原始参数，不做猜测。
+ */
+export function toolEditPreview(tool: Pick<PiToolLike, 'toolName' | 'args'>): ToolEditPreview | null {
+  if (toolKind(tool.toolName) !== 'file') return null
+  const record = parseArgs(tool.args)
+  if (!record) return null
+  const oldText = rawText(record, OLD_TEXT_KEYS)
+  const newText = rawText(record, NEW_TEXT_KEYS)
+  if (!oldText && !newText) return null
+  // 纯新建文件：只有新内容，没有旧内容
+  const path = firstString(record, ['file_path', 'path', 'file'])
+  return { path, oldText, newText }
+}

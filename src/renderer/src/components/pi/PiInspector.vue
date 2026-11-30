@@ -129,7 +129,9 @@ function tokenText(value: number): string {
 }
 
 function fileModifiedText(modifiedAt: number): string {
-  return relativeTime(modifiedAt, props.now)
+  const value = relativeTime(modifiedAt, props.now)
+  if (!value) return ''
+  return tr(value.source, value.params)
 }
 </script>
 

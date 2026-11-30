@@ -31,6 +31,7 @@
   --away: #e8a13c;
   --online: #10b981;
   --online-weak: #e7f8f1;
+  --danger-weak: #fdecec;
   --offline: #c3c8d0;
   --danger: #e5484d;
   --badge: #ef4444;
@@ -74,6 +75,7 @@ html[data-theme='dark'] {
   --line: #242836;
   --online: #34d399;
   --online-weak: #17302a;
+  --danger-weak: #3a1d20;
   --offline: #5b616e;
   --danger: #ff6b70;
   --badge: #f87171;
