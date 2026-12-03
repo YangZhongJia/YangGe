@@ -115,7 +115,8 @@ export type ForumPayload =
       posts: ForumPostWire[]
       replies: ForumReplyWire[]
       reactions: ForumReactionWire[]
-      views: ForumViewWire[]
+      /** 1.15.1 起才有；旧端不带此键。 */
+      views?: ForumViewWire[]
       cursor: number
       more: boolean
     }
@@ -337,13 +338,16 @@ export function validateForumPayload(payload: unknown): payload is ForumPayload 
     if (
       !Array.isArray(payload.posts) ||
       !Array.isArray(payload.replies) ||
-      !Array.isArray(payload.reactions) ||
-      !Array.isArray(payload.views)
+      !Array.isArray(payload.reactions)
     ) {
       return false
     }
+    // views 是 1.15.1 新增的可选键：旧端 batch 不带它，必须照常接受，
+    // 否则新端会把旧端的整包判为非法，一条都收不到。
+    if (payload.views !== undefined && !Array.isArray(payload.views)) return false
+    const views = (payload.views ?? []) as unknown[]
     if (
-      payload.posts.length + payload.replies.length + payload.reactions.length + payload.views.length >
+      payload.posts.length + payload.replies.length + payload.reactions.length + views.length >
       FORUM_LIMITS.batchItems
     ) {
       return false
@@ -352,7 +356,7 @@ export function validateForumPayload(payload: unknown): payload is ForumPayload 
       payload.posts.every(validatePost) &&
       payload.replies.every(validateReply) &&
       payload.reactions.every(validateReaction) &&
-      payload.views.every(validateView) &&
+      views.every(validateView) &&
       isInt(payload.cursor, 0, Number.MAX_SAFE_INTEGER) &&
       typeof payload.more === 'boolean'
     )

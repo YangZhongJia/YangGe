@@ -17,6 +17,11 @@ interface TrailDot extends NudgePoint {
   id: number
 }
 
+interface RippleState extends NudgePoint {
+  id: number
+  scale: number
+}
+
 const flightEl = ref<HTMLElement | null>(null)
 const bodyEl = ref<HTMLElement | null>(null)
 const flightVisible = ref(false)
@@ -24,10 +29,12 @@ const flightStyle = ref<NudgeStyle>('plane')
 const impact = ref<ImpactState | null>(null)
 const launch = ref<NudgePoint | null>(null)
 const trail = ref<TrailDot[]>([])
+const ripples = ref<RippleState[]>([])
 
 let raf = 0
 let dotTimer = 0
 let dotSeq = 0
+let rippleSeq = 0
 let timers: Array<ReturnType<typeof setTimeout>> = []
 
 function clear(): void {
@@ -38,6 +45,7 @@ function clear(): void {
   for (const timer of timers) clearTimeout(timer)
   timers = []
   trail.value = []
+  ripples.value = []
   impact.value = null
   launch.value = null
   flightVisible.value = false
@@ -69,7 +77,28 @@ function chatCenter(): NudgePoint {
   return { x: window.innerWidth / 2, y: window.innerHeight / 2 }
 }
 
-function resolveAnchors(direction: 'out' | 'in'): { from: NudgePoint; to: NudgePoint } {
+/** 聊天区里某一侧最近可见的消息头像；没有可见头像时落在聊天区对应边缘。 */
+function contactPoint(side: 'mine' | 'peer'): NudgePoint {
+  const found = centerOf(side === 'mine' ? '.row.mine .msg-avatar' : '.row.peer .msg-avatar', true)
+  if (found) return found
+  const rect = document.querySelector<HTMLElement>('.msgs')?.getBoundingClientRect()
+  if (!rect || rect.width <= 0) return chatCenter()
+  return {
+    x: side === 'mine' ? rect.right - 40 : rect.left + 40,
+    y: rect.top + rect.height * 0.42
+  }
+}
+
+function resolveAnchors(
+  direction: 'out' | 'in',
+  contactAnchors = false
+): { from: NudgePoint; to: NudgePoint } {
+  if (contactAnchors) {
+    // 打水漂的起点/终点是聊天框里 A、B 两条消息的头像；滚出视口时回落到聊天区左右边缘。
+    return direction === 'out'
+      ? { from: contactPoint('mine'), to: contactPoint('peer') }
+      : { from: contactPoint('peer'), to: contactPoint('mine') }
+  }
   if (direction === 'out') {
     return {
       from:
@@ -104,16 +133,17 @@ function showImpact(point: NudgePoint, style: NudgeStyle, holdMs: number): void 
   timers.push(
     setTimeout(() => {
       impact.value = null
+      if (style === 'stone') ripples.value = []
     }, holdMs)
   )
 }
 
-async function play(direction: 'out' | 'in', style: NudgeStyle): Promise<void> {
+async function play(direction: 'out' | 'in', style: NudgeStyle, contactAnchors = false): Promise<void> {
   clear()
-  const anchors = resolveAnchors(direction)
+  const anchors = resolveAnchors(direction, contactAnchors)
   const from = clampPoint(anchors.from)
-  // 墨弹主体直径约 92px，纸屑约 50px；落点向内收，避免爆炸被窗口边缘裁掉。
-  const to = clampPoint(anchors.to, style === 'ink' ? 64 : 40)
+  // 墨弹主体直径约 92px，水漂水花约 120px；落点向内收，避免爆炸被窗口边缘裁掉。
+  const to = clampPoint(anchors.to, style === 'ink' ? 64 : style === 'stone' ? 46 : 40)
   const reduced = prefersReducedMotion()
 
   if (reduced) {
@@ -156,9 +186,32 @@ async function play(direction: 'out' | 'in', style: NudgeStyle): Promise<void> {
   }
 
   const started = performance.now()
+  const bounceMarks = points
+    .map((point, index) => ({ point, progress: index / Math.max(1, points.length - 1) }))
+    .filter((mark) => mark.point.bounce !== undefined)
+  let nextBounce = 0
   const tick = (now: number): void => {
     const progress = Math.min(1, (now - started) / duration)
-    const eased = style === 'plane' ? progress * progress * (3 - 2 * progress) : 1 - (1 - progress) ** 2.2
+    const eased = style === 'plane'
+      ? progress * progress * (3 - 2 * progress)
+      : style === 'stone'
+        ? 1 - (1 - progress) ** 1.6
+        : 1 - (1 - progress) ** 2.2
+    if (style === 'stone') {
+      while (nextBounce < bounceMarks.length && bounceMarks[nextBounce].progress <= eased) {
+        const mark = bounceMarks[nextBounce]
+        ripples.value = [
+          ...ripples.value.slice(-7),
+          {
+            id: (rippleSeq += 1),
+            x: mark.point.x,
+            y: mark.point.y,
+            scale: Math.max(0.45, 1 - (mark.point.bounce ?? 0) * 0.09)
+          }
+        ]
+        nextBounce += 1
+      }
+    }
     apply(sampleNudgeFlight(points, eased))
     if (progress < 1) {
       raf = requestAnimationFrame(tick)
@@ -170,7 +223,7 @@ async function play(direction: 'out' | 'in', style: NudgeStyle): Promise<void> {
       clearInterval(dotTimer)
       dotTimer = 0
     }
-    showImpact(to, style, style === 'ink' ? 1500 : 780)
+    showImpact(to, style, style === 'ink' ? 1500 : style === 'stone' ? 900 : 780)
     timers.push(
       setTimeout(() => {
         trail.value = []
@@ -206,6 +259,7 @@ onBeforeUnmount(clear)
           <path class="plane-fold" d="M9 13.5 37 16 9 18.5 13 16Z" />
           <path class="plane-crease" d="M3 3.5 13 16 3 28.5 M13 16h24" />
         </svg>
+        <span v-else-if="flightStyle === 'stone'" class="nudge-stone"><i></i></span>
         <span v-else class="nudge-ink"><i></i></span>
       </div>
     </div>
@@ -217,6 +271,17 @@ onBeforeUnmount(clear)
       :style="{ left: `${dot.x}px`, top: `${dot.y}px` }"
     ></span>
 
+    <span
+      v-for="ripple in ripples"
+      :key="ripple.id"
+      class="stone-ripple"
+      :style="{
+        left: `${ripple.x}px`,
+        top: `${ripple.y}px`,
+        '--scale': ripple.scale
+      }"
+    ></span>
+
     <div
       v-if="impact"
       class="nudge-impact"
@@ -225,7 +290,23 @@ onBeforeUnmount(clear)
     >
       <span class="impact-ring"></span>
       <span v-if="impact.style === 'ink'" class="impact-ring ink-ring-second"></span>
-      <template v-if="impact.style === 'ink'">
+      <template v-if="impact.style === 'stone'">
+        <span class="stone-splash"></span>
+        <span class="stone-ripple stone-ripple-impact"></span>
+        <span class="stone-ripple stone-ripple-impact stone-ripple-delay"></span>
+        <i
+          v-for="n in 8"
+          :key="`splash-${n}`"
+          class="stone-drop"
+          :style="{
+            '--a': `${n * 45 + 8}deg`,
+            '--d': `${34 + ((n * 11) % 40)}px`,
+            '--s': `${3 + (n % 3) * 1.4}px`,
+            '--delay': `${(n % 4) * 22}ms`
+          }"
+        ></i>
+      </template>
+      <template v-else-if="impact.style === 'ink'">
         <span class="ink-burst"></span>
         <svg class="ink-splat" viewBox="-22 -22 44 44">
           <path
@@ -395,6 +476,95 @@ onBeforeUnmount(clear)
   height: 5px;
   border-radius: 50%;
   background: rgb(255 255 255 / 0.5);
+}
+
+/* 打水漂：扁平的灰色石片，贴水面掠过。 */
+.nudge-stone {
+  position: relative;
+  display: block;
+  width: 24px;
+  height: 14px;
+  margin: 11px 10px;
+  border-radius: 50% 46% 52% 48%;
+  background:
+    radial-gradient(circle at 32% 26%, rgb(255 255 255 / 0.55), transparent 52%),
+    linear-gradient(160deg, var(--text-2), var(--text-3));
+  box-shadow:
+    0 0 0 1px rgb(32 28 74 / 0.18),
+    0 4px 9px rgb(32 28 74 / 0.26);
+}
+
+.nudge-stone i {
+  position: absolute;
+  top: 2px;
+  left: 6px;
+  width: 7px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 0.42);
+}
+
+.nudge-flight[data-style='stone'] .nudge-flight-body::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  width: 22px;
+  height: 1.5px;
+  margin-top: -0.75px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--text-3));
+  opacity: 0.4;
+}
+
+/* 触水涟漪：椭圆环向外扩散，随弹跳次数缩小。 */
+.stone-ripple {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40px;
+  height: 12px;
+  margin: -6px 0 0 -20px;
+  border: 1.5px solid var(--primary);
+  border-radius: 50%;
+  opacity: 0;
+  transform: scale(var(--scale, 1));
+  animation: stone-ripple-out 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.stone-ripple-impact {
+  animation-duration: 760ms;
+}
+
+.stone-ripple-delay {
+  animation-delay: 110ms;
+}
+
+.stone-splash {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 96px;
+  height: 34px;
+  margin: -17px 0 0 -48px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, var(--primary) 0%, transparent 72%);
+  opacity: 0;
+  filter: blur(1.5px);
+  animation: stone-splash 520ms ease-out forwards;
+}
+
+.stone-drop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--s, 4px);
+  height: var(--s, 4px);
+  margin: calc(var(--s, 4px) / -2) 0 0 calc(var(--s, 4px) / -2);
+  border-radius: 50%;
+  background: var(--primary);
+  opacity: 0.85;
+  animation: stone-drop 560ms cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 0ms) forwards;
 }
 
 .nudge-trail {
@@ -672,6 +842,39 @@ onBeforeUnmount(clear)
   }
 }
 
+@keyframes stone-ripple-out {
+  0% {
+    opacity: 0.7;
+    transform: scale(calc(0.35 * var(--scale, 1)));
+  }
+  100% {
+    opacity: 0;
+    transform: scale(calc(2.4 * var(--scale, 1)));
+  }
+}
+
+@keyframes stone-splash {
+  0% {
+    opacity: 0.4;
+    transform: scaleX(0.4) scaleY(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.5) scaleY(1);
+  }
+}
+
+@keyframes stone-drop {
+  0% {
+    opacity: 0.9;
+    transform: rotate(var(--a)) translateX(6px) scale(0.6);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateX(var(--d)) scale(0.1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nudge-launch,
   .nudge-flight,
@@ -680,7 +883,10 @@ onBeforeUnmount(clear)
   .ink-drip,
   .ink-mist,
   .ink-burst,
-  .paper-bit {
+  .paper-bit,
+  .stone-ripple,
+  .stone-splash,
+  .stone-drop {
     display: none;
   }
 

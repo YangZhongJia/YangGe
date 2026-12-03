@@ -42,6 +42,25 @@ describe('论坛载荷校验', () => {
     ).toBe(true)
   })
 
+  it('旧版 batch 不带 views 也必须接受（向前兼容）', () => {
+    // 1.15.0 的 batch 没有 views 键；新端若强制要求，旧端整包会被拒，一条都收不到。
+    expect(
+      validateForumPayload({ op: 'batch', posts: [post()], replies: [], reactions: [], cursor: 1, more: false })
+    ).toBe(true)
+    // 但类型不对仍然拒绝
+    expect(
+      validateForumPayload({
+        op: 'batch',
+        posts: [post()],
+        replies: [],
+        reactions: [],
+        views: 'nope',
+        cursor: 1,
+        more: false
+      })
+    ).toBe(false)
+  })
+
   it('浏览足迹只接受合法的帖子 id、节点 id 与时间戳', () => {
     const base = { op: 'upsert' as const }
     expect(validateForumPayload({ ...base, view: { postId: 'post-1', nodeId: 'node-b', viewedAt: 1 } })).toBe(true)

@@ -45,6 +45,7 @@ import {
 import { isShareDenyReason } from '../../shared/protocol'
 import { isAvatarHash } from '../../shared/protocol'
 import { PEERS_PER_PACKET } from '../../shared/protocol'
+import { normalizeNudgeStyle } from '../../shared/protocol'
 import { isPkGame, isPkRef } from '../../shared/pk'
 import { validateDuelPayload } from '../../shared/duel'
 import { validateForumPayload } from '../../shared/forum'
@@ -168,7 +169,7 @@ function validatePayload(type: string, payload: unknown, textLimit = TEXT_UDP_LI
       if (m.kind === 'group-nudge') {
         if (resend !== undefined) return false
         const style = (m as { style?: unknown }).style
-        if (style !== 'plane' && style !== 'ink') return false
+        if (!normalizeNudgeStyle(style)) return false
         if (!isStr(m.groupId, LIMITS.id)) return false
         if (!isInt(m.groupRev) || m.groupRev < 0) return false
         return Object.keys(payload).every((key) =>

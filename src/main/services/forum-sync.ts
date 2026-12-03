@@ -98,11 +98,11 @@ export class ForumSyncService {
     const payload = env.payload
     if (payload.op === 'hello') {
       // 对端报的是它已收到的「我方序号」，据此从下一条开始补发。
-      void this.pushSince(env.from, payload.watermark)
+      void this.pushSince(env.from, this.sanitizeCursor(payload.watermark))
       return
     }
     if (payload.op === 'pull') {
-      void this.pushSince(env.from, payload.since, payload.limit)
+      void this.pushSince(env.from, this.sanitizeCursor(payload.since), payload.limit)
       return
     }
     if (payload.op === 'batch') {
@@ -118,7 +118,8 @@ export class ForumSyncService {
         if (reaction.actor.nodeId === this.options.selfId) continue
         this.options.service.applyRemoteReaction(reaction)
       }
-      for (const view of payload.views) {
+      // views 是可选键：旧端 batch 不带，按空数组处理。
+      for (const view of payload.views ?? []) {
         this.options.service.applyRemoteView(view)
       }
       // 记下已收到的对端序号：重连时 hello 从这里续，不重复拉全量。
@@ -264,6 +265,17 @@ export class ForumSyncService {
     }
     state.count += 1
     return state.count <= FORUM_LIMITS.inboundPerWindow
+  }
+
+  /**
+   * 旧版（1.15.0）把「本机最大时间戳」当游标发过来，是 13 位毫秒数。
+   * 新版序号很小，直接拿来比较会跳过全部变更，一条都推不出去。
+   * 超过本机最大序号的游标一律按 0 处理，退回全量补发（幂等合并，不会重复展示）。
+   */
+  private sanitizeCursor(cursor: number): number {
+    const max = this.options.service.watermark()
+    if (!Number.isFinite(cursor) || cursor < 0) return 0
+    return cursor > max ? 0 : cursor
   }
 
   private async send(peerId: string, payload: ForumPayload): Promise<boolean> {

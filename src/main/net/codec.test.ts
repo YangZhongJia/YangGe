@@ -338,7 +338,7 @@ describe('codec', () => {
     expect(decode(encode(resend))).toEqual({ ok: false, reason: 'bad-payload:msg' })
   })
 
-  it('group-nudge 只接受纸飞机/墨弹与所在群版本', () => {
+  it('group-nudge 只接受纸飞机/墨弹/打水漂与所在群版本', () => {
     const ok = makeEnvelope<MsgPayload>(MSG_TYPES.msg, 'node-aaaa', {
       kind: 'group-nudge',
       style: 'plane',
@@ -346,6 +346,14 @@ describe('codec', () => {
       groupRev: 2
     })
     expect(decode(encode(ok))).toMatchObject({ ok: true, known: true })
+    expect(
+      decode(encode(makeEnvelope<MsgPayload>(MSG_TYPES.msg, 'node-aaaa', {
+        kind: 'group-nudge',
+        style: 'stone',
+        groupId: 'group-1',
+        groupRev: 2
+      })))
+    ).toMatchObject({ ok: true, known: true })
     for (const payload of [
       { kind: 'group-nudge', style: 'bomb', groupId: 'group-1', groupRev: 2 },
       { kind: 'group-nudge', style: 'plane', groupId: '', groupRev: 2 },

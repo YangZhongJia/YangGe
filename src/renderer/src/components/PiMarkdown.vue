@@ -147,30 +147,57 @@ const html = computed(() => renderPiMarkdown(props.text))
   border: 0;
   background: var(--line);
 }
+/* 表格：外框圆角 + 只留横线。满格细网格会把版面切碎，横线更干净。 */
 .pi-markdown .md-table-wrap {
-  margin: 10px 0 16px;
+  margin: 12px 0 18px;
   overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel, 12px);
+  background: var(--bg-window);
+  box-shadow: 0 1px 2px rgba(15, 18, 30, 0.04);
 }
 .pi-markdown table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: var(--font-sm);
   line-height: 1.55;
+  font-variant-numeric: tabular-nums;
 }
 .pi-markdown th,
 .pi-markdown td {
-  padding: 7px 10px;
-  border: 1px solid var(--line);
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
+/* 最后一行不留横线，交给外框收口。 */
+.pi-markdown tbody tr:last-child td {
+  border-bottom: 0;
+}
 .pi-markdown th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   background: var(--bg-list);
-  color: var(--text-1);
+  color: var(--text-2);
+  font-weight: 650;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid var(--line);
+}
+/* 第一列做轻微强调，扫读时眼睛有落点。 */
+.pi-markdown tbody td:first-child {
+  color: var(--text-2);
   font-weight: 600;
+  white-space: nowrap;
+}
+.pi-markdown tbody tr {
+  transition: background-color 120ms ease;
 }
 .pi-markdown tbody tr:hover td {
-  background: var(--bg-list);
+  background: var(--primary-weak);
 }
 .pi-markdown .md-align-center {
   text-align: center;

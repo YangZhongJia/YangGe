@@ -407,9 +407,11 @@ const nudgeRetryUntil = ref(0)
 const nudgeNow = ref(Date.now())
 const nudgeFeedback = ref<{ text: string; kind: 'ok' | 'warn' } | null>(null)
 const nudgeMenu = ref<{ x: number; y: number } | null>(null)
-const nudgeFx = ref<{ play: (direction: 'out' | 'in', style: NudgeStyle) => void } | null>(null)
+const nudgeFx = ref<{
+  play: (direction: 'out' | 'in', style: NudgeStyle, contactAnchors?: boolean) => void
+} | null>(null)
 const NUDGE_MENU_WIDTH = 248
-const NUDGE_MENU_HEIGHT = 188
+const NUDGE_MENU_HEIGHT = 232
 let nudgeFeedbackTimer: ReturnType<typeof setTimeout> | null = null
 let nudgeRetryTimer: ReturnType<typeof setInterval> | null = null
 // 表格粘贴提示条（决议 #270）：粘贴只插入文本，发不发图片由用户决定
@@ -531,6 +533,21 @@ const canSendInteraction = computed(() => {
     ? canSend.value && onlineGroupRecipientCount.value > 0
     : peerOnline.value
 })
+// 打水漂需要双方都声明 nst1；旧端收到会整包丢弃，故发送前先禁用并说明。
+const peerSupportsStone = computed(() =>
+  isGroup.value
+    ? group.value?.members.some(
+        (id) =>
+          id !== chatStore.selfId &&
+          peersStore.byId(id)?.online === true &&
+          (peersStore.byId(id)?.caps ?? []).includes(CAPS.nudgeStone)
+      ) ?? false
+    : (peer.value?.caps ?? []).includes(CAPS.nudgeStone)
+)
+const canSendStone = computed(() => canSendInteraction.value && peerSupportsStone.value)
+const stoneDisabledReason = computed(() =>
+  peerSupportsStone.value ? '' : tr('对方版本不支持打水漂')
+)
 const nudgeToolTip = computed(() => {
   if (isGroup.value) return tr('窗口震动仅支持私聊')
   if (!peerOnline.value) return tr('对方离线，无法震动')
@@ -1589,7 +1606,7 @@ async function throwNudge(style: NudgeStyle): Promise<void> {
     settings.value?.nudgeEffectSurface !== 'desktop'
   if (optimisticLocal) {
     await nextTick()
-    nudgeFx.value?.play('out', style)
+    nudgeFx.value?.play('out', style, style === 'stone')
   }
   await performNudge(style, optimisticLocal)
 }
@@ -1597,6 +1614,10 @@ async function throwNudge(style: NudgeStyle): Promise<void> {
 async function performNudge(style?: NudgeStyle, localAlreadyPlayed = false): Promise<void> {
   if (style ? !canSendInteraction.value : !canSendNudge.value) {
     if (style) setNudgeFeedback(nudgeMenuHint.value, 'warn')
+    return
+  }
+  if (style === 'stone' && !canSendStone.value) {
+    setNudgeFeedback(stoneDisabledReason.value, 'warn')
     return
   }
   nudgeSending.value = true
@@ -1613,7 +1634,7 @@ async function performNudge(style?: NudgeStyle, localAlreadyPlayed = false): Pro
           void window.pantry.playDesktopNudge(style)
         } else if (!localAlreadyPlayed) {
           await nextTick()
-          nudgeFx.value?.play('out', style)
+          nudgeFx.value?.play('out', style, style === 'stone')
         }
       }
       return
@@ -1622,6 +1643,10 @@ async function performNudge(style?: NudgeStyle, localAlreadyPlayed = false): Pro
       const wait = result.retryAfterMs ?? NUDGE_MIN_INTERVAL_MS
       startNudgeRetry(wait)
       setNudgeFeedback(tr('太频繁，{0} 秒后再试', { 0: Math.ceil(wait / 1000) }), 'warn')
+      return
+    }
+    if (result.reason === 'unsupported') {
+      setNudgeFeedback(tr('对方版本不支持打水漂'), 'warn')
       return
     }
     if (result.reason === 'undelivered') {
@@ -1640,7 +1665,7 @@ watch(
   (event) => {
     if (!event?.style || settings.value?.nudgeEffects === false) return
     if (settings.value?.nudgeEffectSurface === 'desktop') return
-    void nextTick(() => nudgeFx.value?.play('in', event.style!))
+    void nextTick(() => nudgeFx.value?.play('in', event.style!, event.style === 'stone'))
   }
 )
 
@@ -2903,6 +2928,25 @@ async function onDrop(event: DragEvent): Promise<void> {
           <strong>{{ tr('墨弹') }}</strong>
         </span>
       </button>
+      <button
+        type="button"
+        role="menuitem"
+        class="nudge-menu-item"
+        :disabled="!canSendStone"
+        :title="stoneDisabledReason || undefined"
+        @click="throwNudge('stone')"
+      >
+        <svg class="nudge-menu-stone" viewBox="0 0 26 18" aria-hidden="true">
+          <path
+            class="menu-stone-body"
+            d="M3 11c1-4 5-7 10-7s9 2 10 6c.6 2.4-1.6 4-4.6 4H8c-3 0-5.6-1-5-3Z"
+          />
+          <path class="menu-stone-wave" d="M1 15c3 1.4 6 1.4 9 0s6-1.4 9 0 5 1 6 0" />
+        </svg>
+        <span class="nudge-menu-copy">
+          <strong>{{ tr('打水漂') }}</strong>
+        </span>
+      </button>
       <p v-if="nudgeMenuHint" class="nudge-menu-hint">{{ nudgeMenuHint }}</p>
     </div>
 
@@ -3003,7 +3047,7 @@ async function onDrop(event: DragEvent): Promise<void> {
             </button>
           </span>
         </span>
-        <span v-if="isGroup" class="tool-wrap" :data-tip="tr('纸飞机 / 墨弹')">
+        <span v-if="isGroup" class="tool-wrap" :data-tip="tr('纸飞机 / 墨弹 / 打水漂')">
           <button
             class="tool"
             type="button"
@@ -4896,6 +4940,28 @@ async function onDrop(event: DragEvent): Promise<void> {
 .nudge-menu-copy strong {
   font-size: var(--font-sm);
   font-weight: 600;
+}
+
+.nudge-menu-stone {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 18px;
+  color: var(--primary);
+}
+
+.menu-stone-body {
+  fill: var(--text-2);
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+
+.menu-stone-wave {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  opacity: 0.6;
 }
 
 

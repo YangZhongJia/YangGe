@@ -859,6 +859,7 @@ export class ForumRepo {
       .run(key, value)
   }
 
+  /** 已推送到某对端的序号；未知对端返回 0（从第一条变更开始补发）。 */
   peerWatermark(peerId: string): number {
     const row = this.db
       .prepare('SELECT last_sync_ts FROM forum_sync_peers WHERE peer_id = ?')

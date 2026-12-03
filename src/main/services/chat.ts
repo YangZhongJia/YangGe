@@ -5,6 +5,7 @@ import type { SystemMessage, SystemMessageKey } from '../../shared/i18n'
 import { randomInt, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import {
+  CAPS,
   CLIPBOARD_TEXT_LIMIT,
   MSG_TYPES,
   NUDGE_MAX_PER_WINDOW,
@@ -66,6 +67,8 @@ export interface ChatDeps {
   peerClock?: PeerClock
   /** 在线即时能力（PK）：发送前确认对端仍在线 */
   isOnline?: (peerId: string) => boolean
+  /** 对端声明的能力；打水漂等新样式需要先确认对端支持 */
+  peerCaps?: (peerId: string) => readonly string[] | null
   /** 媒体撤回由文件服务判断 transfer 状态并取消未完成传输。 */
   mediaRecall?: {
     canRecall: (row: MsgRow) => boolean
@@ -206,6 +209,9 @@ export class ChatService extends EventEmitter {
   async sendNudge(peerId: string, style?: NudgeStyle): Promise<NudgeResult> {
     if (!peerId || peerId.length > 64) return { ok: false, reason: 'invalid' }
     const normalized = normalizeNudgeStyle(style)
+    if (normalized === 'stone' && !this.supportsStone(peerId)) {
+      return { ok: false, reason: 'unsupported' }
+    }
     const convId = this.deps.convRepo.ensureSingle(peerId)
     // 纸飞机 / 墨弹是纯互动效果，不限次数与间隔；经典窗口震动保留限流。
     if (!normalized) {
@@ -229,6 +235,11 @@ export class ChatService extends EventEmitter {
       false
     )
     return { ok: true }
+  }
+
+  private supportsStone(peerId: string): boolean {
+    const caps = this.deps.peerCaps?.(peerId)
+    return Array.isArray(caps) && caps.includes(CAPS.nudgeStone)
   }
 
   /** 仅将已结算的胜负写入本机会话；对局帧和中断不写入聊天。 */
@@ -664,6 +675,9 @@ function nudgeTipKey(direction: 'sent' | 'received', style?: NudgeStyle): System
   }
   if (style === 'ink') {
     return direction === 'sent' ? 'nudge.sent.ink' : 'nudge.received.ink'
+  }
+  if (style === 'stone') {
+    return direction === 'sent' ? 'nudge.sent.stone' : 'nudge.received.stone'
   }
   return direction === 'sent' ? 'nudge.sent' : 'nudge.received'
 }

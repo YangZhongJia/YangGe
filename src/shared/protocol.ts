@@ -183,7 +183,9 @@ export const CAPS = {
   /** 双人角斗场：能收发 `duel` 报文（内存会话，不落聊天库）。 */
   duel: 'duel1',
   /** 小树林论坛：能收发 `forum` 报文（帖子/回复/回应/媒体请求）。 */
-  forum: 'frm1'
+  forum: 'frm1',
+  /** 互动样式扩展：能渲染打水漂（`nudge.style = "stone"`）。旧端群发会整包拒绝。 */
+  nudgeStone: 'nst1'
 } as const
 
 /**
@@ -298,11 +300,11 @@ export const NUDGE_RATE_WINDOW_MS = TIMINGS.nudgeRateWindow
 export const NUDGE_MAX_PER_WINDOW = TIMINGS.nudgeMaxPerWindow
 
 /** 震动附带的互动样式；旧版本忽略该字段，退化为普通窗口震动。 */
-export const NUDGE_STYLES = ['plane', 'ink'] as const
+export const NUDGE_STYLES = ['plane', 'ink', 'stone'] as const
 export type NudgeStyle = (typeof NUDGE_STYLES)[number]
 
 export function normalizeNudgeStyle(value: unknown): NudgeStyle | undefined {
-  return value === 'plane' || value === 'ink' ? value : undefined
+  return value === 'plane' || value === 'ink' || value === 'stone' ? value : undefined
 }
 
 /** 输入中提示：发送端节流间隔 / 接收端展示时长（决议 #321） */
@@ -321,12 +323,12 @@ export type MsgPayload =
     }
   | {
       kind: 'nudge'
-      /** 纸飞机 / 墨弹；缺省为普通震动 */
+      /** 纸飞机 / 墨弹 / 打水漂；缺省为普通震动 */
       style?: NudgeStyle
     }
   | {
       kind: 'group-nudge'
-      /** 纸飞机 / 墨弹，群聊广播给在线成员 */
+      /** 纸飞机 / 墨弹 / 打水漂，群聊广播给在线成员 */
       style: NudgeStyle
       groupId: string
       groupRev: number

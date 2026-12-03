@@ -7,9 +7,10 @@ import {
 } from '../renderer/src/utils/nudge-effect'
 
 describe('nudge interaction payload', () => {
-  it('只接受纸飞机与墨弹，未知样式退回普通震动', () => {
+  it('只接受纸飞机、墨弹与打水漂，未知样式退回普通震动', () => {
     expect(normalizeNudgeStyle('plane')).toBe('plane')
     expect(normalizeNudgeStyle('ink')).toBe('ink')
+    expect(normalizeNudgeStyle('stone')).toBe('stone')
     expect(normalizeNudgeStyle('bomb')).toBeUndefined()
     expect(normalizeNudgeStyle(undefined)).toBeUndefined()
   })
@@ -70,5 +71,43 @@ describe('nudge interaction flight', () => {
   it('纸飞机留出绕圈时间，墨弹直接落下', () => {
     expect(nudgeFlightDuration('plane')).toBe(1900)
     expect(nudgeFlightDuration('ink')).toBe(780)
+  })
+
+  it('打水漂沿两点头像连线连续弹跳，触点落在连线上且弹跳递减', () => {
+    const from = { x: 100, y: 200 }
+    const to = { x: 700, y: 500 }
+    const points = buildNudgeFlight(from, to, 'stone')
+    expect(points[0].x).toBeCloseTo(from.x)
+    expect(points[0].y).toBeCloseTo(from.y)
+    const last = points[points.length - 1]
+    expect(last.x).toBeCloseTo(to.x)
+    expect(last.y).toBeCloseTo(to.y)
+    const contacts = points.filter((point) => point.bounce !== undefined)
+    expect(contacts.length).toBeGreaterThanOrEqual(5)
+    // 每个触点都在起点到终点的连线上。
+    for (const contact of contacts) {
+      const t = (contact.x - from.x) / (to.x - from.x)
+      expect(contact.y).toBeCloseTo(from.y + (to.y - from.y) * t, 0)
+    }
+    // 相邻触点之间的最高点逐步降低（越跳越矮）。
+    const peaks = contacts.slice(0, -1).map((contact, index) => {
+      const next = contacts[index + 1]
+      const segment = points.slice(points.indexOf(contact), points.indexOf(next) + 1)
+      return Math.max(
+        ...segment.map((point) =>
+          Math.abs(point.y - (from.y + (to.y - from.y) * ((point.x - from.x) / (to.x - from.x))))
+        )
+      )
+    })
+    for (let i = 1; i < peaks.length; i += 1) expect(peaks[i]).toBeLessThanOrEqual(peaks[i - 1] + 0.5)
+  })
+
+  it('打水漂在视口内完成，且比墨弹慢、比纸飞机快', () => {
+    const points = buildNudgeFlight({ x: 60, y: 80 }, { x: 740, y: 560 }, 'stone', { width: 800, height: 600 })
+    expect(Math.min(...points.map((point) => point.y))).toBeGreaterThanOrEqual(0)
+    expect(Math.max(...points.map((point) => point.y))).toBeLessThanOrEqual(600)
+    expect(nudgeFlightDuration('stone')).toBe(1500)
+    expect(nudgeFlightDuration('stone')).toBeLessThan(nudgeFlightDuration('plane'))
+    expect(nudgeFlightDuration('stone')).toBeGreaterThan(nudgeFlightDuration('ink'))
   })
 })

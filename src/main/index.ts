@@ -1707,6 +1707,7 @@ if (!gotLock) {
         aiReplier: aiPortRef,
         nameOf: resolvePeerDisplayName,
         isOnline: (peerId) => registry?.get(peerId)?.online === true,
+        peerCaps: (peerId) => registry?.get(peerId)?.profile.caps ?? null,
         probe: (peerId) => {
           discovery?.probeNode(peerId) // 打开会话 → 探活（F-DISC-8）
         },
@@ -1872,6 +1873,7 @@ if (!gotLock) {
         getSelfIp: currentLocalIpv4,
         peerClock,
         isOnline: (nodeId) => registry?.get(nodeId)?.online === true,
+        peerCaps: (nodeId) => registry?.get(nodeId)?.profile.caps ?? null,
         resolveDisplayName: resolvePeerDisplayName
       })
       groups.on('message', onMessage)
@@ -4913,6 +4915,7 @@ if (!gotLock) {
       CAPS.taskAssign,
       CAPS.duel,
       CAPS.forum,
+      CAPS.nudgeStone,
       ...updateCaps
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
     lockScreenActive = appState.config.lockEnabled

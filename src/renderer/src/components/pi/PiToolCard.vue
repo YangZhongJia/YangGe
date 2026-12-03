@@ -271,13 +271,15 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--bg-window);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--shadow-soft), inset 0 1px 0 rgba(255, 255, 255, 0.6);
   overflow: hidden;
   --pi-mono: ui-monospace, SFMono-Regular, 'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
 }
 
 .pi-tool-card.is-running {
   border-color: var(--primary-border);
+  /* 运行时顶缘亮一条主色，比只换边框更容易一眼看到「还在跑」。 */
+  box-shadow: var(--shadow-soft), inset 0 2px 0 var(--primary), 0 0 0 3px var(--primary-weak);
 }
 
 .pi-tool-card.is-error {
@@ -288,11 +290,12 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: stretch;
   min-width: 0;
-  background: var(--bg-list);
+  background: linear-gradient(180deg, var(--bg-window), var(--bg-list));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 
 .pi-tool-card.is-error .card-head {
-  background: rgba(229, 72, 77, 0.05);
+  background: var(--danger-weak);
 }
 
 .head-toggle {

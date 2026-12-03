@@ -51,6 +51,7 @@ const query = ref('')
 const expanded = ref(false)
 const copied = ref(false)
 const searchInput = ref<HTMLInputElement | null>(null)
+const rootEl = ref<HTMLElement | null>(null)
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 
 const toneClass = computed(() => (props.tone === 'error' ? 'tone-error' : 'tone-default'))
@@ -115,6 +116,8 @@ const rows = computed<Row[]>(() => {
 const gutter = computed(() => `${Math.max(2, String(totalLines.value).length)}ch`)
 
 const showExpandToggle = computed(() => !activeQuery.value && totalLines.value > previewLines.value)
+// 折叠态：还有内容没显示。用于底部渐隐，展开后立即消失。
+const folded = computed(() => !activeQuery.value && !expanded.value && totalLines.value > previewLines.value)
 
 const showFooter = computed(
   () =>
@@ -305,6 +308,39 @@ async function copy(): Promise<void> {
   }, 1200)
 }
 
+/**
+ * 折叠/展开会瞬间改变高度，视口会跳。Prism 的做法是记住卡片在滚动容器里的
+ * 相对位置，改完高度再补回同样的偏移，视觉上内容原地不动。
+ */
+function toggleFold(): void {
+  const root = rootEl.value
+  if (!root) return
+  const viewport = findScrollParent(root)
+  // 只有卡片顶部已经滚出视口时才需要补偿；否则用户在看的就是卡片本身，
+  // 高度变化不会造成误跳，强行滚动反而把人往下拽。
+  const beforeHeight = root.getBoundingClientRect().height
+  const aboveViewport = viewport ? root.getBoundingClientRect().top < viewport.getBoundingClientRect().top : false
+  expanded.value = !expanded.value
+  if (!viewport || !aboveViewport) return
+  void nextTick(() => {
+    // 折叠/展开改变的是卡片内部高度，卡片顶部位置不动；视口里下方内容会
+    // 整体上移或下移 (afterHeight - beforeHeight)。补回同样的偏移即可原地不动。
+    const delta = root.getBoundingClientRect().height - beforeHeight
+    if (delta !== 0) viewport.scrollTop = Math.max(0, viewport.scrollTop + delta)
+  })
+}
+
+/** 最近的纵向滚动祖先；没有就返回 null，由调用方跳过补偿。 */
+function findScrollParent(el: HTMLElement | null): HTMLElement | null {
+  let node = el?.parentElement ?? null
+  while (node) {
+    const style = getComputedStyle(node)
+    if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight) return node
+    node = node.parentElement
+  }
+  return null
+}
+
 watch(
   () => props.code,
   () => {
@@ -319,8 +355,9 @@ onUnmounted(() => {
 
 <template>
   <section
+    ref="rootEl"
     class="pi-code"
-    :class="toneClass"
+    :class="[toneClass, { 'is-folded': folded }]"
     :style="{ '--gutter': gutter }"
     :aria-label="label || tr('代码')"
   >
@@ -410,7 +447,7 @@ onUnmounted(() => {
         type="button"
         class="toggle"
         :aria-expanded="expanded"
-        @click="expanded = !expanded"
+        @click="toggleFold"
       >
         {{ expanded ? tr('收起') : tr('展开全部 {0} 行', { '0': totalLines }) }}
       </button>
@@ -454,7 +491,9 @@ html[data-theme='dark'] .pi-code.tone-error .head {
   min-height: 32px;
   padding: 4px 8px 4px 10px;
   border-bottom: 1px solid var(--line);
-  background: var(--bg-list);
+  /* 顶栏做成压在代码区上的一块亮条：上亮下暗 + 底缘投影，和深色代码区拉开。 */
+  background: linear-gradient(180deg, var(--bg-window), var(--bg-list));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(15, 18, 30, 0.05);
 }
 
 .head-left {
@@ -481,15 +520,17 @@ html[data-theme='dark'] .pi-code.tone-error .head {
 
 .lang {
   flex-shrink: 0;
-  padding: 1px 5px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  background: var(--bg-window);
-  color: var(--text-3);
+  padding: 1.5px 7px;
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--primary-weak);
+  color: var(--primary);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 10px;
-  letter-spacing: 0.04em;
+  font-weight: 650;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
+  line-height: 1.4;
 }
 
 .hits {
@@ -535,18 +576,20 @@ html[data-theme='dark'] .pi-code.tone-error .head {
   align-items: center;
   gap: 4px;
   height: 24px;
-  padding: 0 7px;
+  padding: 0 8px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-pill, 999px);
   background: var(--bg-window);
   color: var(--text-2);
   font-size: var(--font-xs);
+  transition: border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
   cursor: pointer;
 }
 
 .copy:hover {
   border-color: var(--primary-border, var(--line));
   color: var(--text-1);
+  box-shadow: 0 1px 3px rgba(15, 18, 30, 0.08);
 }
 
 .copy.done {
@@ -613,6 +656,13 @@ html[data-theme='dark'] .pi-code.tone-error .head {
 .clear:hover {
   background: var(--surface-hover);
   color: var(--text-1);
+}
+
+/* 折叠态（未展开且行数超过预览）在底部渐隐，让「被截断」可感知；
+   Prism 用同一手法，比硬截断更明确。 */
+.pi-code.is-folded .surface {
+  mask-image: linear-gradient(#000 72%, transparent);
+  -webkit-mask-image: linear-gradient(#000 72%, transparent);
 }
 
 .surface {
@@ -741,9 +791,11 @@ html[data-theme='dark'] .pi-code.tone-error .head {
   gap: 10px;
   padding: 4px 10px;
   border-top: 1px solid var(--line);
-  background: var(--bg-list);
+  /* 与顶栏呼应的收口条：上暗下亮。 */
+  background: linear-gradient(180deg, var(--bg-list), var(--bg-window));
   color: var(--text-2);
   font-size: var(--font-xs);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.7);
 }
 
 .note {

@@ -368,6 +368,29 @@ describe('ChatService 私聊窗口震动', () => {
     ])
   })
 
+  it('打水漂先校验对端能力，未声明则拒绝发送', async () => {
+    const msgRepo = new FakeMsgRepo()
+    const messenger = new FakeMessenger()
+    const convRepo = new FakeConvRepo()
+    let peerCaps: readonly string[] = ['nst1']
+    const chat = new ChatService({
+      selfId: 'node-self',
+      convRepo: convRepo as unknown as ConvRepo,
+      msgRepo: msgRepo as unknown as MsgRepo,
+      groupRepo: new FakeGroupRepo() as unknown as GroupRepo,
+      messenger: messenger as unknown as Messenger,
+      peerCaps: () => peerCaps
+    })
+
+    await expect(chat.sendNudge('node-peer', 'stone')).resolves.toEqual({ ok: true })
+    expect(messenger.reliableSent[0].env.payload).toMatchObject({ kind: 'nudge', style: 'stone' })
+    expect(msgRepo.inserted[0]).toMatchObject({ content: '你向对方打了一个水漂' })
+
+    peerCaps = []
+    await expect(chat.sendNudge('node-peer', 'stone')).resolves.toEqual({ ok: false, reason: 'unsupported' })
+    expect(messenger.reliableSent).toHaveLength(1)
+  })
+
   it('未知样式退回普通震动，不阻塞消息', async () => {
     const msgRepo = new FakeMsgRepo()
     const messenger = new FakeMessenger()

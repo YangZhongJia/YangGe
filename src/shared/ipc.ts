@@ -1342,7 +1342,7 @@ export interface MsgStatusEvent {
 
 export interface NudgeResult {
   ok: boolean
-  reason?: 'rate-limited' | 'undelivered' | 'invalid'
+  reason?: 'rate-limited' | 'undelivered' | 'invalid' | 'unsupported'
   retryAfterMs?: number
 }
 
@@ -1378,7 +1378,7 @@ export interface NudgeEvent {
   peerId: string
   convId: string
   ts: number
-  /** 纸飞机 / 墨弹；缺省为普通震动 */
+  /** 纸飞机 / 墨弹 / 打水漂；缺省为普通震动 */
   style?: NudgeStyle
 }
 

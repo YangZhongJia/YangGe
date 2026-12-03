@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.3-3D8B6B?style=flat-square" alt="Version 1.15.3" />
+    <img src="https://img.shields.io/badge/version-1.15.4-3D8B6B?style=flat-square" alt="Version 1.15.4" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -50,9 +50,59 @@
 
 Start YangGe on computers connected to the same local network and they discover each other automatically. Open a peer to chat, transfer files, browse shared folders, or challenge them to a quick duel. No cloud account, central server, telemetry, or Internet access is involved. YangGe is designed for corporate intranets, isolated networks, and laboratories where external connectivity is limited or prohibited.
 
-> **1.13.1 status**: Per-contact WeChat/DingTalk mirroring is now available. Open a contact's profile to set the external chat names, then use the WeChat/DingTalk buttons beside Send. The app searches the external chat and verifies its title before sending; mismatches are cancelled. Only plain text is mirrored.
+> **1.15.4 status**: Chat interactions now include **stone skipping** — a stone hops along the line between your message avatar and your contact's, throwing a ripple at every touch before landing on their avatar. Both sides need 1.15.4+; the menu entry is disabled with an explanation against older versions. This release also fixes forum history backfill and old-client sync cursors, and smooths code-block folding in AI coding. See [recent updates](#recent-updates).
 
-## Recent updates (v1.13.0)
+## Recent updates (v1.15.4)
+
+**v1.15.4**
+
+- **Stone skipping**: right-click a contact's avatar and pick Stone skip. The stone hops along the line between your latest message avatar and theirs, throws a ripple at every touch, and lands on their avatar. Works in group chats too.
+- **Version negotiation**: stone skipping requires both sides on 1.15.4 or newer. With an older peer the entry is disabled and explains why, so no unknown packet is ever sent; in groups it is delivered only to online members that support it.
+- **Forum history backfill**: posts, replies, reactions, and view records created before 1.15.0 are queued for sync automatically, so upgrading no longer shows an empty forum.
+- **Old cursor compatibility**: a 13-digit millisecond cursor from an older peer is no longer treated as a new sequence number, so forum changes are not skipped wholesale.
+- **AI coding**: folding or expanding a code block no longer jumps the viewport, and long code shows a fade hint when more content remains.
+
+**v1.15.3**
+
+- **Line-level diffs**: editing tools show before/after line comparison with tinted and marked removed/added lines instead of raw parameters.
+- **Context usage tube**: the context chip opens a breakdown of input, output, cache read/write, cache hit rate, and accumulated cost.
+- **Thinking slider**: replaced the dropdown with a slider, one notch per step, arrow-key adjustable, applied on release.
+- **Code block shadows**: long content gains top/bottom shadows while scrolling.
+
+**v1.15.2**
+
+- **Forum backfill**: peers now see posts you made before upgrading; older content is queued for sync automatically.
+- **Cross-version sync**: fixes the case where 1.15.0 and 1.15.1 could not sync a single item when mixed.
+- **Cursor fix**: an old peer's sync position is no longer mistaken for a new sequence number.
+
+**v1.15.1**
+
+- **Local sequence cursors**: forum sync uses per-machine sequence numbers, so clock skew no longer drops posts.
+- **Automatic retry**: offline or dropped peers are re-pushed, corrected once a minute.
+- **Startup order independent**: the first-started peer no longer misses the sync greeting.
+- **Continuous probing**: manually added peers are probed continuously and discovered when they come online later.
+- **Fixes**: view counts exclude your own reads; reply boxes, reaction clicks, and forum list counters are fixed.
+
+**v1.15.0**
+
+- **Grove forum**: post, reply, and share images/videos inside the intranet; content syncs only between LAN peers, with search, unread badges, hiding, and author blocking.
+- **Three identities**: real name, alias, and anonymous; each anonymous post gets its own handle and never reveals your nickname.
+- **Reactions**: posts and replies support likes and eight emoji reactions with cross-node convergence.
+- **Offline posting**: queued locally and delivered when peers come online; attachments are fetched on demand and cached.
+
+**v1.14.1**
+
+- **Y Agent composer**: context is shown as used/limit/percentage in the toolbar; the composer is drag-resizable and double-click restores auto height.
+- **Image upload**: PNG/JPEG/WebP/GIF with thumbnails, sent through Pi's native ImageContent.
+
+**v1.14.0**
+
+- **Three-pane Pi workspace**: project/session navigation, execution timeline, and a collapsible detail pane; switching projects restores each session.
+- **Tool cards**: real status, duration, input/output, line highlighting, copy, expandable logs, and search; failed cards show the original error summary.
+- **Run report**: failed/succeeded/running/cancelled counts come from Pi tool events, with no fake percentages.
+- **Composer control center**: model, thinking level, tokens, runtime, stop, plus queue/steer, new session, and session switching.
+
+**v1.13.0**
 
 - **AI service setup**: the routing popover is now a setup center for Pi, Magpie, and custom OpenAI/Anthropic-compatible APIs.
 - **Local config scan**: on first use or after upgrade, import services/models from pi-switch, cc-switch, Magpie, and Claude Code settings automatically.
@@ -244,7 +294,8 @@ Moving a file or sending a short message inside an office network should be effo
 - **Cross-subnet communication & LAN self-updates** — Supports manual peer IP addition and CIDR subnet scanning; saved scan ranges are shared among online peers at a low rate; provides a global subnet scan trigger with real-time progress; supports P2P package requests for LAN-based self-updating. Installers self-retain their package (the first upgraded machine becomes the update source), and after pulling a package one click installs silently and restarts.
 - **Messaging & group collaboration** — Direct chats and multi-user discussion groups; text, local images, pasted screenshots, Twemoji SVG graphics, and custom sticker collections; delivery acknowledgments, offline queuing with automatic retry upon reconnection, 2-minute message recall, message forwarding, quote replies with jump-to-source navigation, and @ mentions in groups; synchronized group descriptions (≤200 characters) and announcements (≤1024 characters); window nudge alerts.
 - **Task center (entry temporarily hidden in 1.11.10)** — Organize tasks by project with start and due dates, automatic deadline groups, due-today and overdue reminders, unread badges, and read-only LAN task sharing with offline delivery and revocation.
-- **Paper plane / ink bomb** — Right-click a contact avatar to throw a looping paper plane or an indigo ink bomb. Purely visual, unlimited, and respectful of focus and reduced-motion settings.
+- **Paper plane / ink bomb / stone skip** — Right-click a contact avatar to throw a looping paper plane, an indigo ink bomb, or a stone skip that hops along the line between your message avatar and theirs with a ripple at every touch. Purely visual, unlimited, and respectful of focus and reduced-motion settings; stone skipping requires a capable peer. Animations can be turned off in Settings → Reminders.
+- **Grove forum** — Post, reply, and share images or videos inside the intranet, synced only between LAN peers. Supports real-name/alias/anonymous posting, likes and eight emoji reactions, search, unread badges, hiding, and author blocking; offline posts are delivered when peers come online.
 - **Two-player duel arena** — Invite a peer from the PK menu; each side has 100 HP and privately picks attack, guard, or a goofy skill in 10-second rounds. Six rounds, KO or remaining-HP scoring, with results saved to chat.
 - **High-speed P2P file transfers** — Direct TCP peer-to-peer transfers maximize LAN physical bandwidth; supports single files, multi-file selections, and full directory trees; resume interrupted transfers and review comprehensive transfer history; 24-hour expiration window closes outdated transfers automatically.
 - **Shared file cabinet (third main tab)** — Built natively into the third tab of the main window; publish a local folder with configurable global permissions (disabled, read-only, read-write) and granular per-peer grants; browse colleagues' shared cabinets with breadcrumb navigation and pagination; multi-select download and save-as; drag-and-drop upload of files or folders into dedicated subdirectories to avoid overwriting existing data; aggregate recent upload activity.

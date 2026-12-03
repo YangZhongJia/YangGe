@@ -1472,7 +1472,7 @@ async function confirmRemove(cidr: string): Promise<void> {
             <div class="setting-line">
               <div>
                 <strong>{{ tr('互动特效') }}</strong>
-                <small>{{ tr('收到纸飞机或墨弹时播放飞行动画，关闭后只保留文字提示。') }}</small>
+                <small>{{ tr('收到纸飞机、墨弹或水漂时播放飞行动画，关闭后只保留文字提示。') }}</small>
               </div>
               <NSwitch :value="settings.nudgeEffects" @update:value="toggleNudgeEffects" />
             </div>

@@ -546,6 +546,44 @@ export const MIGRATIONS: ReadonlyArray<string> = [
   CREATE INDEX idx_forum_changes_seq ON forum_changes(seq);
 
   ALTER TABLE forum_sync_peers ADD COLUMN recv_seq INTEGER NOT NULL DEFAULT 0;
+  `,
+
+  // v29：把 v28 之前就存在的帖子/回复/回应/浏览足迹回填进变更日志。
+  // v28 只记录「此后新写入」的内容：1.15.0 发的帖子从未进过 forum_changes，
+  // watermark() 为 0，changesSince() 恒空 —— 同事升级后看到的是空论坛。
+  // 回填后这些历史内容也会按序号补推给对端。
+  `
+  INSERT INTO forum_changes (kind, target_id, actor_node_id, at)
+  SELECT 'post', id, author_node_id, updated_ts FROM forum_posts
+   WHERE NOT EXISTS (
+     SELECT 1 FROM forum_changes c WHERE c.kind = 'post' AND c.target_id = forum_posts.id
+   )
+   ORDER BY updated_ts ASC;
+
+  INSERT INTO forum_changes (kind, target_id, actor_node_id, at)
+  SELECT 'reply', id, author_node_id, updated_ts FROM forum_replies
+   WHERE NOT EXISTS (
+     SELECT 1 FROM forum_changes c WHERE c.kind = 'reply' AND c.target_id = forum_replies.id
+   )
+   ORDER BY updated_ts ASC;
+
+  INSERT INTO forum_changes (kind, target_id, actor_node_id, at)
+  SELECT 'reaction', target_id, actor_node_id, updated_ts FROM forum_reactions
+   WHERE NOT EXISTS (
+     SELECT 1 FROM forum_changes c
+      WHERE c.kind = 'reaction' AND c.target_id = forum_reactions.target_id
+        AND c.actor_node_id = forum_reactions.actor_node_id
+   )
+   ORDER BY updated_ts ASC;
+
+  INSERT INTO forum_changes (kind, target_id, actor_node_id, at)
+  SELECT 'view', post_id, node_id, viewed_ts FROM forum_views
+   WHERE NOT EXISTS (
+     SELECT 1 FROM forum_changes c
+      WHERE c.kind = 'view' AND c.target_id = forum_views.post_id
+        AND c.actor_node_id = forum_views.node_id
+   )
+   ORDER BY viewed_ts ASC;
   `
 ]
 

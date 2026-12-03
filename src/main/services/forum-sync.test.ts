@@ -299,6 +299,33 @@ describe('论坛同步', () => {
     expect(sent.some((item) => item.peerId === 'node-b')).toBe(false)
   })
 
+  it('旧版时间戳游标不会把变更全部跳过', async () => {
+    const cursors: Array<[string, number]> = []
+    const { sync, sent } = makeHarness({
+      peers: [{ profile: { nodeId: 'node-a', caps: ['frm1'] }, online: true }],
+      onCursor: (peerId, seq) => cursors.push([peerId, seq]),
+      changes: () => ({
+        posts: [{ id: 'post-x' } as never],
+        replies: [],
+        reactions: [],
+        views: [],
+        cursor: 3,
+        more: false
+      })
+    })
+    // 1.15.0 发来的是毫秒时间戳，远大于本机序号
+    sync.handleEnvelope({
+      v: 1,
+      type: 'forum',
+      id: 'env-legacy-hello',
+      from: 'node-a',
+      ts: Date.now(),
+      payload: { op: 'hello', watermark: Date.now() }
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(sent.some((item) => item.payload.op === 'batch')).toBe(true)
+  })
+
   it('墓碑转交服务层处理', () => {
     const { sync, applied } = makeHarness({
       peers: [{ profile: { nodeId: 'node-a', caps: ['frm1'] }, online: true }]

@@ -694,6 +694,33 @@ describe('GroupsService PK', () => {
     expect(messenger.sent[0].env.payload).toMatchObject({ kind: 'group-nudge', style: 'ink' })
   })
 
+  it('打水漂只投递给声明 nst1 的在线成员', async () => {
+    const repo = new FakeGroupRepo()
+    const messenger = new FakeMessenger()
+    const msgRepo = new FakePkMsgRepo()
+    const convRepo = new FakeConvRepo()
+    const caps: Record<string, readonly string[]> = {
+      'node-a': ['nst1'],
+      'node-b': []
+    }
+    const groups = new GroupsService({
+      selfId: 'node-self',
+      messenger: messenger as unknown as Messenger,
+      convRepo: convRepo as unknown as ConvRepo,
+      msgRepo: msgRepo as unknown as MsgRepo,
+      groupRepo: repo as unknown as GroupRepo,
+      getSelfIp: () => '10.0.0.1',
+      isOnline: () => true,
+      peerCaps: (id) => caps[id] ?? null
+    })
+    const group = groups.createGroup('项目组', ['node-a', 'node-b'])
+    messenger.sent.length = 0
+    expect(await groups.sendNudge(group!.groupId, 'stone')).toEqual({ ok: true })
+    expect(messenger.sent.map((item) => item.peerId)).toEqual(['node-a'])
+    expect(messenger.sent[0].env.payload).toMatchObject({ kind: 'group-nudge', style: 'stone' })
+    expect(msgRepo.rows.get(messenger.sent[0].env.id)?.content).toBe('你向群里打了一个水漂')
+  })
+
   it('收到群互动时落提示并通知特效，静音群只留提示', () => {
     const repo = new FakeGroupRepo()
     const messenger = new FakeMessenger()

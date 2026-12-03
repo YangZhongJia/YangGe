@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from './db'
+import { applyMigrations } from './migrations'
 import { ForumRepo, type ForumPostRecord, type ForumReplyRecord } from './forum-repo'
 
 function post(overrides: Partial<ForumPostRecord> = {}): ForumPostRecord {
@@ -66,6 +67,7 @@ export function verifyForumRepo(dir: string): void {
 
     const version = Number(db.pragma('user_version', { simple: true }))
     assert.ok(version >= 25, '论坛迁移应把 user_version 推到 25')
+    assert.ok(version >= 29, 'v29 应把历史内容回填进变更日志')
 
     assert.equal(repo.upsertPost(post()), true)
     assert.equal(repo.upsertReply(reply()), true)
@@ -207,5 +209,57 @@ export function verifyForumRepo(dir: string): void {
   } finally {
     db.close()
     rmSync(mediaDir, { recursive: true, force: true })
+  }
+}
+
+/**
+ * v29 回填回归：模拟「v28 之前就发过帖子」的库。
+ * v28 只记此后新写入的内容，历史帖子从未进 forum_changes，
+ * 导致 watermark 为 0、changesSince 恒空 —— 同事升级后看到空论坛。
+ */
+export function verifyForumBackfill(dir: string): void {
+  const path = join(dir, 'forum-backfill.db')
+  const db = openDatabase(path)
+  try {
+    // 造出「v27 状态」：变更日志清空，帖子/回复仍在
+    db.exec('DELETE FROM forum_changes')
+    db.prepare(
+      `INSERT OR REPLACE INTO forum_posts (
+         id, board, title, body, author_node_id, identity, display_name, anon_handle, alias_id,
+         revision, created_ts, updated_ts, deleted, sync_state, reply_count, last_reply_ts, view_count
+       ) VALUES ('legacy-post','general','升级前发的帖子','老内容','node-a','real','小明',NULL,NULL,1,1,1,0,'synced',1,1,0)`
+    ).run()
+    db.prepare(
+      `INSERT OR REPLACE INTO forum_replies (
+         id, post_id, body, author_node_id, identity, display_name, anon_handle, alias_id,
+         reply_to_seq, revision, created_ts, updated_ts, deleted, sync_state
+       ) VALUES ('legacy-reply','legacy-post','老回复','node-b','real','小红',NULL,NULL,NULL,1,1,1,0,'synced')`
+    ).run()
+    assert.equal(new ForumRepo(db).watermark(), 0, '清空后没有变更')
+
+    // 把版本退回 v28 再重跑迁移，等价于「1.15.1 首次升级到含 v29 的版本」
+    db.pragma('user_version = 28')
+    applyMigrations(db)
+
+    const repo = new ForumRepo(db)
+    const seq = repo.watermark()
+    assert.ok(seq > 0, '回填后应有变更序号')
+    const changes = repo.changesSince(0, 200)
+    assert.ok(
+      changes.posts.some((row) => row.id === 'legacy-post'),
+      '升级前发的帖子必须能被同步出去'
+    )
+    assert.ok(
+      changes.replies.some((row) => row.id === 'legacy-reply'),
+      '升级前的回复必须能被同步出去'
+    )
+
+    // 幂等：再跑一次不会重复插入
+    db.pragma('user_version = 28')
+    applyMigrations(db)
+    const again = repo.changesSince(0, 500)
+    assert.equal(again.posts.filter((row) => row.id === 'legacy-post').length, 1, '回填不应重复')
+  } finally {
+    db.close()
   }
 }

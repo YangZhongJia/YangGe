@@ -8,6 +8,8 @@ export interface NudgePoint {
 export interface NudgeFlightPoint extends NudgePoint {
   /** 运动方向（角度，供纸飞机旋转；墨弹忽略） */
   angle: number
+  /** 打水漂：接触水面的弹跳序号（0 起）；其他样式不设 */
+  bounce?: number
 }
 
 /** 视口尺寸；用于把绕圈和弧线收在可见区域内。 */
@@ -26,6 +28,7 @@ export function buildNudgeFlight(
   bounds: NudgeBounds = DEFAULT_BOUNDS
 ): NudgeFlightPoint[] {
   if (style === 'plane') return buildPlaneFlight(from, to, bounds)
+  if (style === 'stone') return buildStoneFlight(from, to, bounds)
   return buildArc(from, to, 0.26, 120, 18, bounds)
 }
 
@@ -65,6 +68,56 @@ function buildArc(
         2 * mt * (control.y - from.y) + 2 * t * (to.y - control.y)
       )
     })
+  }
+  return unwrapAngles(points)
+}
+
+/** 打水漂：沿「发送方头像 → 接收方头像」的连线连续弹跳，每跳更矮更短。 */
+function buildStoneFlight(from: NudgePoint, to: NudgePoint, bounds: NudgeBounds): NudgeFlightPoint[] {
+  const dx = to.x - from.x
+  const dy = to.y - from.y
+  const distance = Math.max(1, Math.hypot(dx, dy))
+  // 法线取朝画面顶部的一侧，让水漂始终弹在连线之上。
+  let nx = -dy / distance
+  let ny = dx / distance
+  if (ny > 0) {
+    nx = -nx
+    ny = -ny
+  }
+  const maxHop = Math.max(24, Math.min(150, distance * 0.28))
+  // 触点密度递增，模拟石头越跳越短、越跳越密。
+  const fractions = [0.2, 0.42, 0.6, 0.74, 0.85, 0.93, 1]
+  const contacts = fractions.map((f) => ({ x: from.x + dx * f, y: from.y + dy * f }))
+  const points: NudgeFlightPoint[] = []
+  let prev = from
+  for (let i = 0; i < contacts.length; i += 1) {
+    const cur = contacts[i]
+    const height = maxHop * 0.58 ** i
+    const control = {
+      x: (prev.x + cur.x) / 2 + nx * height,
+      y: Math.max(24, Math.min(bounds.height - 24, (prev.y + cur.y) / 2 + ny * height))
+    }
+    const steps = Math.max(6, 16 - i)
+    for (let s = 0; s <= steps; s += 1) {
+      const t = s / steps
+      const mt = 1 - t
+      const point: NudgeFlightPoint = {
+        x: mt * mt * prev.x + 2 * mt * t * control.x + t * t * cur.x,
+        y: mt * mt * prev.y + 2 * mt * t * control.y + t * t * cur.y,
+        angle: tangentAngle(
+          2 * mt * (control.x - prev.x) + 2 * t * (cur.x - control.x),
+          2 * mt * (control.y - prev.y) + 2 * t * (cur.y - control.y)
+        )
+      }
+      if (s === steps) point.bounce = i
+      points.push(point)
+    }
+    prev = cur
+  }
+  const first = points[0]
+  if (first) {
+    first.x = from.x
+    first.y = from.y
   }
   return unwrapAngles(points)
 }
@@ -130,7 +183,9 @@ function tangentAngle(vx: number, vy: number): number {
 }
 
 export function nudgeFlightDuration(style: NudgeStyle): number {
-  return style === 'plane' ? 1900 : 780
+  if (style === 'plane') return 1900
+  if (style === 'stone') return 1500
+  return 780
 }
 
 /** 按进度在采样点之间插值；progress 会被夹到 [0,1]。 */

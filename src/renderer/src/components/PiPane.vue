@@ -2206,24 +2206,41 @@ onBeforeUnmount(() => {
 .picker-trigger .pantry-icon{flex:0 0 auto;color:var(--text-3)}
 .picker-value{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .model-trigger{width:min(240px,42vw);max-width:240px}
-.thinking-slider{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;min-width:0;height:28px;padding:0 9px 0 7px;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--bg-input)}
-.thinking-slider .ctl-caption{padding-right:6px}
+.thinking-slider{display:inline-flex;align-items:center;gap:8px;flex:0 0 auto;min-width:0;height:32px;padding:0 9px 0 7px;border:1px solid var(--line);border-radius:var(--radius-control);background:linear-gradient(180deg,var(--bg-list),var(--bg-input));box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 1px 2px rgba(15,18,30,.04);white-space:nowrap;overflow:hidden}
+.thinking-slider .ctl-caption{flex:0 0 auto;padding-right:6px;white-space:nowrap}
 .thinking-slider:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-weak)}
-.slider-track{position:relative;display:flex;align-items:center;width:74px;height:14px;flex:0 0 auto}
-.slider-rail{position:absolute;left:0;right:0;top:50%;height:3px;margin-top:-1.5px;border-radius:2px;background:var(--line);overflow:hidden}
-.slider-fill{display:block;height:100%;border-radius:2px;background:var(--primary);transition:width 120ms ease}
-.slider-tick{position:absolute;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:var(--bg-input);border:1px solid var(--line);pointer-events:none}
-.slider-tick.passed{border-color:var(--primary);background:var(--primary)}
-.slider-tick.current{box-shadow:0 0 0 2px var(--primary-weak)}
+/* 轨道是一枚嵌进面板的胶囊槽：上沿暗、下沿亮，读起来有厚度。 */
+.slider-track{position:relative;display:flex;align-items:center;width:86px;height:22px;flex:0 0 auto}
+.slider-rail{position:absolute;inset:0;border-radius:999px;
+  background:linear-gradient(180deg,rgba(15,18,30,.17),rgba(15,18,30,.07) 46%,rgba(15,18,30,.11));
+  box-shadow:inset 0 1px 2px rgba(15,18,30,.32),inset 0 -1px 0 rgba(255,255,255,.9),0 1px 0 rgba(255,255,255,.8);
+  overflow:hidden}
+/* 充能段：左暗右亮，整段自带主色辉光，末端最亮形成「能量推到头」的观感。 */
+.slider-fill{display:block;height:100%;border-radius:999px;
+  background:linear-gradient(90deg,rgba(var(--primary-rgb),.55) 0%,var(--primary) 58%,var(--bubble-mine-hi,var(--primary)) 100%);
+  box-shadow:0 0 10px rgba(var(--primary-rgb),.75),inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(0,0,0,.14);
+  transition:width 180ms cubic-bezier(.22,1.2,.36,1)}
+/* 刻度是「刻痕」不是「白条」：未点亮处暗刻，点亮处只比填充略透一点光，
+   这样看起来是同一块材质被划线，而不是白杠把轨道切断。 */
+.slider-tick{position:absolute;top:50%;width:1px;height:8px;margin:-4px 0 0 -.5px;border-radius:999px;
+  background:rgba(15,18,30,.22);pointer-events:none;transition:background 180ms ease}
+.slider-tick.passed{background:rgba(255,255,255,.34)}
+.slider-tick.current{height:12px;margin-top:-6px;width:1.5px;background:rgba(255,255,255,.92);box-shadow:0 0 5px rgba(255,255,255,.75)}
 .slider-input{position:absolute;inset:0;width:100%;height:100%;margin:0;background:transparent;cursor:pointer;appearance:none;-webkit-appearance:none}
 .slider-input:disabled{cursor:default;opacity:.6}
 .slider-input[aria-busy='true']{cursor:progress}
-.slider-input[aria-busy='true']::-webkit-slider-thumb{opacity:.7}
+.slider-input[aria-busy='true']::-webkit-slider-thumb{opacity:.75}
 .slider-input::-webkit-slider-runnable-track{height:100%;background:transparent}
-.slider-input::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:12px;height:12px;margin-top:1px;border:2px solid var(--bg-window);border-radius:50%;background:var(--primary);box-shadow:0 0 0 1px var(--primary);cursor:pointer}
-.slider-input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 1px var(--primary),0 0 0 4px var(--primary-weak)}
-.slider-value{min-width:34px;flex:0 0 auto;color:var(--text-2);font-size:9px;font-weight:650;white-space:nowrap}
-@media(prefers-reduced-motion:reduce){.slider-fill{transition:none}}
+/* 旋钮是一颗玻璃球：左上高光 + 主色芯 + 三层外发光，压在槽上有实体感。 */
+.slider-input::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:16px;height:16px;margin-top:3px;border-radius:50%;
+  background:radial-gradient(circle at 32% 26%,#fff 0%,rgba(255,255,255,.95) 16%,rgba(var(--primary-rgb),.98) 50%,var(--primary) 100%);
+  box-shadow:0 0 0 1.5px rgba(255,255,255,.96),0 0 0 3.5px rgba(var(--primary-rgb),.24),0 0 13px rgba(var(--primary-rgb),.65),0 1px 3px rgba(15,18,30,.34);
+  cursor:pointer;transition:box-shadow 180ms ease,transform 180ms cubic-bezier(.22,1.2,.36,1)}
+.slider-input:hover::-webkit-slider-thumb{box-shadow:0 0 0 1.5px #fff,0 0 0 5px rgba(var(--primary-rgb),.3),0 0 18px rgba(var(--primary-rgb),.8),0 1px 4px rgba(15,18,30,.38)}
+.slider-input:active::-webkit-slider-thumb{transform:scale(1.1)}
+.slider-input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 1.5px #fff,0 0 0 5px rgba(var(--primary-rgb),.42),0 0 16px rgba(var(--primary-rgb),.7)}
+.slider-value{min-width:34px;flex:0 0 auto;font-size:10px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;letter-spacing:.02em;background:linear-gradient(90deg,var(--text-2),var(--primary));-webkit-background-clip:text;background-clip:text;color:transparent}
+@media(prefers-reduced-motion:reduce){.slider-fill,.slider-tick,.slider-value{transition:none}.slider-input:active::-webkit-slider-thumb{transform:none}}
 .picker-menu{position:absolute;left:0;bottom:calc(100% + 8px);z-index:30;overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--bg-window);box-shadow:var(--shadow-float);animation:picker-in 120ms ease-out}
 .model-menu{width:min(340px,calc(100vw - 96px))}
 .picker-search{display:flex;align-items:center;gap:7px;padding:8px 10px;border-bottom:1px solid var(--line);color:var(--text-3)}
@@ -2385,12 +2402,14 @@ onBeforeUnmount(() => {
 .welcome h2{color:var(--text-1);font-size:15px}
 .welcome p{font-size:11px}
 .welcome .hint{color:var(--text-3);font-size:10px}
-.entry-user{display:flex;flex-direction:column;align-items:flex-end;gap:3px;max-width:min(78%,650px);align-self:flex-end;padding:8px 11px;border:1px solid var(--primary-border);border-radius:11px 11px 3px 11px;background:var(--primary-weak);color:var(--text-1);font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.entry-user{display:flex;flex-direction:column;align-items:flex-end;gap:3px;max-width:min(78%,650px);align-self:flex-end;padding:9px 13px;border:1px solid var(--primary-border);border-radius:13px 13px 4px 13px;background:linear-gradient(180deg,var(--bg-window),var(--primary-weak));color:var(--text-1);font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 1px 3px rgba(15,18,30,.06)}
 .entry-user-text{white-space:pre-wrap}
 .entry-images{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px;max-width:100%}
 .entry-images img{display:block;max-width:220px;max-height:160px;border-radius:7px;border:1px solid var(--line);object-fit:cover}
 .entry-append-tag{align-self:flex-start;padding:0 5px;border-radius:99px;background:var(--bg-window);color:var(--primary);font-size:9px;line-height:16px}
-.entry-assistant{max-width:100%;font-size:13.5px;line-height:1.75}
+.entry-assistant{max-width:100%;font-size:13.5px;line-height:1.75;position:relative;padding-left:14px;border-left:2px solid var(--line)}
+/* 悬停时强调条亮起主色，提示「这一整段是一轮回复」。 */
+.entry-assistant:hover{border-left-color:var(--primary-border)}
 .entry-assistant :deep(p){line-height:1.75;margin-bottom:12px}
 .thinking-card{max-width:100%}
 .entry-notice{padding:7px 9px;border-radius:7px;font-size:11px}
@@ -2453,7 +2472,7 @@ onBeforeUnmount(() => {
 .usage-hit{margin-left:4px;color:var(--online);font-size:9px;font-weight:600}
 .usage-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:7px;border-top:1px solid var(--line);color:var(--text-3);font-size:10px}
 .usage-cost{color:var(--text-2);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-weight:600;font-variant-numeric:tabular-nums}
-@media(prefers-reduced-motion:no-preference){.usage-card{animation:usage-card-in 120ms ease-out}}
+@media(prefers-reduced-motion:no-preference){.usage-card{animation:usage-card-in 140ms cubic-bezier(.22,1.2,.36,1)}}
 @keyframes usage-card-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 .composer-bar .ctl{display:inline-flex;align-items:center;gap:5px;height:28px;min-width:0;padding:0 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg-window);color:var(--text-2);font-size:11px;box-shadow:0 1px 1px rgba(0,0,0,.02);transition:background 140ms ease,color 140ms ease,border-color 140ms ease}
 .composer-bar .ctl:hover:enabled{border-color:var(--line-strong,var(--line));background:var(--bg-window);color:var(--text-1)}
@@ -2488,6 +2507,8 @@ onBeforeUnmount(() => {
 .primary-btn.compact{width:auto;padding:0 14px}
 @media(max-width:1180px){.projects:not(.collapsed){flex-basis:208px}.composer-usage{display:none}.status{max-width:110px}}
 @media(max-width:1100px){.inspector-slot{display:none}}
+@media(max-width:1080px){.slider-track{width:66px}}
+@media(max-width:960px){.slider-track{width:54px}.thinking-slider{gap:6px;padding:0 8px 0 6px}}
 @media(max-width:900px){.projects:not(.collapsed){flex-basis:200px}.ws-head .ws-path{display:none}.composer-bar .thinking-slider{display:none}.task-queue{display:none}}
 @media(prefers-reduced-motion:reduce){.projects,.entry-user,.back-to-bottom{transition:none;animation:none}}
 </style>

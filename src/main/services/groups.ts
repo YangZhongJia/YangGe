@@ -4,6 +4,7 @@ import { createHash, randomInt, randomUUID } from 'node:crypto'
 import type { RemoteInfo } from 'node:dgram'
 import { EventEmitter } from 'node:events'
 import {
+  CAPS,
   GROUP_MAX_MEMBERS,
   LIMITS,
   MENTION_ALL,
@@ -51,6 +52,8 @@ export interface GroupsDeps {
   resolveDisplayName?: (nodeId: string) => string
   /** 在线即时能力（PK）：群 PK 只发给当前在线成员 */
   isOnline?: (nodeId: string) => boolean
+  /** 对端声明的能力；群发新样式时过滤掉不支持的成员 */
+  peerCaps?: (nodeId: string) => readonly string[] | null
 }
 
 export class GroupsService extends EventEmitter {
@@ -323,7 +326,7 @@ export class GroupsService extends EventEmitter {
     return row ? msgRowToView(row) : null
   }
 
-  /** 群聊纸飞机 / 墨弹：只投递给当前在线成员，不排队离线补发。 */
+  /** 群聊纸飞机 / 墨弹 / 打水漂：只投递给当前在线成员，不排队离线补发。 */
   async sendNudge(groupId: string, style: unknown): Promise<NudgeResult> {
     const meta = this.deps.groupRepo.get(groupId)
     const normalized = normalizeNudgeStyle(style)
@@ -331,7 +334,10 @@ export class GroupsService extends EventEmitter {
       return { ok: false, reason: 'invalid' }
     }
     const recipients = meta.members.filter(
-      (member) => member !== this.deps.selfId && this.deps.isOnline?.(member)
+      (member) =>
+        member !== this.deps.selfId &&
+        this.deps.isOnline?.(member) &&
+        (normalized !== 'stone' || this.supportsStone(member))
     )
     if (recipients.length === 0) return { ok: false, reason: 'invalid' }
 
@@ -350,7 +356,11 @@ export class GroupsService extends EventEmitter {
     if (!delivered.some(Boolean)) return { ok: false, reason: 'undelivered' }
 
     const tip = systemMessage(
-      normalized === 'plane' ? 'nudge.group.sent.plane' : 'nudge.group.sent.ink'
+      normalized === 'plane'
+        ? 'nudge.group.sent.plane'
+        : normalized === 'stone'
+          ? 'nudge.group.sent.stone'
+          : 'nudge.group.sent.ink'
     )
     const inserted = this.deps.msgRepo.insert({
       id: env.id,
@@ -454,7 +464,11 @@ export class GroupsService extends EventEmitter {
     this.deps.peerClock?.observe(env.from, env.ts, Date.now())
     const ts = this.deps.peerClock?.correct(env.from, env.ts) ?? env.ts
     const tip = systemMessage(
-      payload.style === 'plane' ? 'nudge.group.received.plane' : 'nudge.group.received.ink',
+      payload.style === 'plane'
+        ? 'nudge.group.received.plane'
+        : payload.style === 'stone'
+          ? 'nudge.group.received.stone'
+          : 'nudge.group.received.ink',
       { actor: this.memberLabel(env.from) }
     )
     const inserted = this.deps.msgRepo.insert({
@@ -481,6 +495,11 @@ export class GroupsService extends EventEmitter {
       style: payload.style
     }
     this.emit('nudge', event)
+  }
+
+  private supportsStone(nodeId: string): boolean {
+    const caps = this.deps.peerCaps?.(nodeId)
+    return Array.isArray(caps) && caps.includes(CAPS.nudgeStone)
   }
 
   private syncGroupMetaIfNeeded(payload: MsgPayload, from: string): void {
