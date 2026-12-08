@@ -355,6 +355,50 @@ describe('messenger 回环集成', () => {
     await expect(sending).resolves.toBe(false)
   })
 
+  it('UDP ACK 证明对端在线，撤销心跳超时造成的离线', async () => {
+    const a = await makeStack('alice')
+    const b = await makeStack('bob', [{ host: '127.0.0.1', port: a.port }])
+    a.discovery.start()
+    b.discovery.start()
+    await waitFor(() => a.registry.get(b.profile.nodeId)?.online === true)
+
+    // 模拟 presence 广播丢失：停掉发现层，只保留消息通道。
+    a.discovery.stop()
+    b.discovery.stop()
+    a.registry.markOffline(b.profile.nodeId)
+    expect(a.registry.get(b.profile.nodeId)?.online).toBe(false)
+
+    const outcome = await a.messenger.sendUserMessage(
+      b.profile.nodeId,
+      textEnv(a.profile.nodeId, '还在吗')
+    )
+    expect(outcome).toBe('sent')
+    expect(a.registry.get(b.profile.nodeId)?.online).toBe(true)
+  })
+
+  it('TCP 控制帧与 ACK 同样把误判离线的对端恢复在线', async () => {
+    const a = await makeStack('alice')
+    const b = await makeStack('bob', [{ host: '127.0.0.1', port: a.port }])
+    await startTcpReceiver(b)
+    a.discovery.start()
+    b.discovery.start()
+    await waitFor(() => a.registry.get(b.profile.nodeId)?.online === true)
+
+    a.discovery.stop()
+    b.discovery.stop()
+    a.registry.markOffline(b.profile.nodeId)
+    expect(a.registry.get(b.profile.nodeId)?.online).toBe(false)
+
+    const longText = '这是一段超长文本'.repeat(150)
+    const outcome = await a.messenger.sendUserMessage(
+      b.profile.nodeId,
+      textEnv(a.profile.nodeId, longText)
+    )
+    expect(outcome).toBe('sent')
+    expect(a.registry.get(b.profile.nodeId)?.online).toBe(true)
+    expect(b.incoming).toHaveLength(1)
+  })
+
   it('超长文本通过 TCP 控制帧直达', async () => {
     const a = await makeStack('alice')
     const b = await makeStack('bob', [{ host: '127.0.0.1', port: a.port }])

@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.4-3D8B6B?style=flat-square" alt="Version 1.15.4" />
+    <img src="https://img.shields.io/badge/version-1.15.5-3D8B6B?style=flat-square" alt="Version 1.15.5" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -52,7 +52,12 @@ Start YangGe on computers connected to the same local network and they discover 
 
 > **1.15.4 status**: Chat interactions now include **stone skipping** — a stone hops along the line between your message avatar and your contact's, throwing a ripple at every touch before landing on their avatar. Both sides need 1.15.4+; the menu entry is disabled with an explanation against older versions. This release also fixes forum history backfill and old-client sync cursors, and smooths code-block folding in AI coding. See [recent updates](#recent-updates).
 
-## Recent updates (v1.15.4)
+## Recent updates (v1.15.5)
+
+**v1.15.5**
+
+- **Offline false positive**: a peer that is online and delivering messages is no longer shown as offline with image/file sending disabled.
+- **Liveness evidence**: message ACKs and TCP control frames now refresh the online state too, so a lost LAN presence broadcast no longer makes an active chat look offline.
 
 **v1.15.4**
 

@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.4-3D8B6B?style=flat-square" alt="Version 1.15.4" />
+    <img src="https://img.shields.io/badge/version-1.15.5-3D8B6B?style=flat-square" alt="Version 1.15.5" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -65,6 +65,11 @@
 干脆自己写一个：免费开源、纯内网直连、从 Windows 7 到国产统信 UOS 再到 macOS 全平台覆盖、打开就会用。这就是阳鸽。
 
 ## 最近更新
+
+**v1.15.5**
+
+- **修复误判离线**：对端明明在线、消息也能正常送达，界面却显示「离线」并把图片/文件入口禁用。
+- **存活证据补全**：收到消息确认（ACK）或 TCP 控制帧时也会刷新在线状态；即使局域网广播心跳丢失，正在聊天的同事也不会被心跳超时误判为离线。
 
 **v1.15.4**
 

@@ -164,9 +164,12 @@ export class Messenger extends EventEmitter {
     }
     if (env.type === MSG_TYPES.screen) {
       if (!this.isScreenSource(env.from, remoteAddress)) return false
+      this.registry.markSeen(env.from)
       if (!this.seenScreen(env)) this.emit('incoming', env, { address: remoteAddress })
       return true
     }
+    // TCP 控制帧同样证明对端在线，补上只有 UDP 入站才 touch 的缺口。
+    this.registry.markSeen(env.from)
     if (this.dedup.has(env.id)) return true
     this.dedup.add(env.id, Date.now())
     this.emit('incoming', env)
@@ -244,6 +247,7 @@ export class Messenger extends EventEmitter {
       const reader = new FrameReader(
         (frame) => {
           if (frame.type === 'msg-ack' && frame.ackFor === env.id) {
+            this.registry.markSeen(peerId)
             settle(true)
             return
           }
@@ -282,6 +286,8 @@ export class Messenger extends EventEmitter {
       const entry = this.pending.get(`${env.from}|${ackFor}`)
       if (entry?.expected?.ip === rinfo.address && entry.expected.udpPort === rinfo.port) {
         entry.settle(true)
+        // ACK 已经证明对端活着：即使 presence 广播被网络吞掉，也不能继续显示离线。
+        this.registry.markSeen(env.from)
       }
       return
     }

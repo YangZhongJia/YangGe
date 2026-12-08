@@ -10,6 +10,14 @@ export interface ReleaseHighlights {
  * 主窗按 localStorage 中的 lastSeenVersion 判断是否展示，避免每次启动重复弹出。
  */
 export const RELEASE_HIGHLIGHTS: Record<string, ReleaseHighlights> = {
+  '1.15.5': {
+    version: '1.15.5',
+    notes: [
+      '修复对端明明在线、消息也能正常送达，却被显示为离线的问题。',
+      '收到消息确认或 TCP 控制帧时也会刷新在线状态；即使局域网广播心跳丢失，也不会把正在聊天的同事误判为离线。'
+    ],
+    fixed: true
+  },
   '1.15.4': {
     version: '1.15.4',
     notes: [

@@ -122,6 +122,24 @@ export class PeerRegistry extends EventEmitter {
     }
   }
 
+  /**
+   * 收到对端任何可确认其存活的报文（ACK / TCP 控制帧）时刷新心跳。
+   * 不改变已记录的 UDP 地址，避免未带资料的地址漂移；离线则恢复在线。
+   */
+  markSeen(nodeId: string): void {
+    const record = this.peers.get(nodeId)
+    if (!record) return
+    const wasOffline = !record.online
+    record.lastSeen = Date.now()
+    if (!wasOffline) return
+    record.online = true
+    record.away = false
+    record.status = undefined
+    record.fastPort = undefined
+    this.emit('updated')
+    this.emit('online', nodeId)
+  }
+
   /** 清理本地保存的空联系人时同步移除内存节点。 */
   remove(nodeId: string): boolean {
     const removed = this.peers.delete(nodeId)
