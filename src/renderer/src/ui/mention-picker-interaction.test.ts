@@ -38,6 +38,7 @@ function harness() {
     const names = { alice: 'Alice', bob: 'Bob' };
     const peersStore = { nameOf: id => names[id], byId: id => ({ nick: names[id], remark: '' }) };
     const tr = text => text, syncInputMirrorScroll = () => {}, tablePasteHintIntact = () => true;
+    const syncExternal = () => {};
     const clearTablePasteHint = () => {}, insertNewline = () => { draft.value += '\\n' };
     const attachments = usePendingAttachments(), sendDisabled = computed(() => attachments.busy.value || !draft.value.trim());
     const submitAttachment = async () => true;

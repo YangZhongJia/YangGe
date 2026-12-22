@@ -55,7 +55,7 @@ describe('Agent task room', () => {
 
   it('requires an explicit review confirmation before applying a diff', () => {
     expect(source).toContain('loadTaskDiff')
-    expect(source).toContain('v-for="file in taskDiff.changedFiles"')
+    expect(source).toContain('v-for="file in parsedDiff.files"')
     expect(source).toContain('applyConfirmed')
     expect(source).toContain('我已检查以上差异，并确认应用到源仓库')
     expect(storeSource).toContain('async applyTask(')

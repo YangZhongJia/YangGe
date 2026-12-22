@@ -29,9 +29,10 @@ describe('文件柜翻页失败不清空列表（决议 #278）', () => {
 
 describe('切换会话重置文件柜面板（决议 #278）', () => {
   it('会话切换的 watch 里与群成员面板一起收起', () => {
+    const watchStart = chatSource.indexOf('  () => chatStore.activeConv?.peerId,')
     const watchBody = chatSource.slice(
-      chatSource.indexOf('  () => chatStore.activeConv?.peerId,'),
-      chatSource.indexOf('{ immediate: true }')
+      watchStart,
+      chatSource.indexOf('{ immediate: true }', watchStart)
     )
     expect(watchBody.length).toBeGreaterThan(0)
     expect(watchBody).toContain('showMembers.value = false')
