@@ -3,7 +3,7 @@ import { releaseHighlightsFor } from './release-highlights'
 
 describe('版本亮点', () => {
   it('当前版本列出修复项', () => {
-    const current = releaseHighlightsFor('1.15.5')
+    const current = releaseHighlightsFor('1.15.6')
     expect(current?.notes.length).toBeGreaterThan(0)
     expect(current?.fixed).toBe(true)
   })

@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.5-3D8B6B?style=flat-square" alt="Version 1.15.5" />
+    <img src="https://img.shields.io/badge/version-1.15.6-3D8B6B?style=flat-square" alt="Version 1.15.6" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -50,9 +50,18 @@
 
 Start YangGe on computers connected to the same local network and they discover each other automatically. Open a peer to chat, transfer files, browse shared folders, or challenge them to a quick duel. No cloud account, central server, telemetry, or Internet access is involved. YangGe is designed for corporate intranets, isolated networks, and laboratories where external connectivity is limited or prohibited.
 
-> **1.15.4 status**: Chat interactions now include **stone skipping** — a stone hops along the line between your message avatar and your contact's, throwing a ripple at every touch before landing on their avatar. Both sides need 1.15.4+; the menu entry is disabled with an explanation against older versions. This release also fixes forum history backfill and old-client sync cursors, and smooths code-block folding in AI coding. See [recent updates](#recent-updates).
+> **1.15.6 status**: builds on 1.15.5 and merges the local MCP / Agent API — a loopback-only (127.0.0.1) API with Bearer auth, a Settings → General switch (on by default), a zero-dependency CLI, a stdio MCP bridge, and an Agent skill. See [recent updates](#recent-updates).
 
-## Recent updates (v1.15.5)
+> **1.15.4 recap**: Chat interactions include **stone skipping** — a stone hops along the line between your message avatar and your contact's, throwing a ripple at every touch before landing on their avatar. Both sides need 1.15.4+; the menu entry is disabled with an explanation against older versions. This release also fixes forum history backfill and old-client sync cursors, and smooths code-block folding in AI coding. See [recent updates](#recent-updates).
+
+## Recent updates (v1.15.6)
+
+**v1.15.6**
+
+- **Local MCP / Agent API**: builds on 1.15.5 and merges a loopback-only (127.0.0.1) local API with a random Bearer token for status, contacts, groups, conversations, message history, direct/group sending (including @ mentions and quote replies), and long-polling message and status events.
+- **Settings switch**: Settings → General adds a "Local MCP / Agent API" switch that is on by default; turning it off stops listening immediately and removes the runtime file, and the panel shows live running status and port.
+- **CLI / MCP / Skill**: ships a zero-dependency CLI (`node cli/yangge.mjs`), a stdio MCP bridge (`node mcp/yangge-mcp.mjs`), and `skills/yangge-messaging/SKILL.md`; installers now bundle the `cli/`, `mcp/`, and `skills/` directories.
+- **Upgrade notes**: no protocol or database migration is required; also adds the Chinese `docs/duel-arena.md` to fix the bilingual documentation check.
 
 **v1.15.5**
 

@@ -10,6 +10,16 @@ export interface ReleaseHighlights {
  * 主窗按 localStorage 中的 lastSeenVersion 判断是否展示，避免每次启动重复弹出。
  */
 export const RELEASE_HIGHLIGHTS: Record<string, ReleaseHighlights> = {
+  '1.15.6': {
+    version: '1.15.6',
+    notes: [
+      '新增本地 MCP / Agent 接口：仅监听 127.0.0.1，可用 CLI / MCP 查看联系人、群聊、会话与历史消息，并发送私聊/群聊消息（支持 @ 与引用回复）。',
+      '设置 → 通用新增「本地 MCP / Agent 接口」开关，默认开启；关闭后立即停止监听，面板实时显示运行状态与端口。',
+      '随包提供零依赖 CLI（cli/yangge.mjs）、stdio MCP 桥（mcp/yangge-mcp.mjs）与 yangge-messaging Skill，安装包同步打包相关资源。',
+      '基于 1.15.5 合并，无需协议或数据库迁移。'
+    ],
+    fixed: true
+  },
   '1.15.5': {
     version: '1.15.5',
     notes: [

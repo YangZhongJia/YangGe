@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.5-3D8B6B?style=flat-square" alt="Version 1.15.5" />
+    <img src="https://img.shields.io/badge/version-1.15.6-3D8B6B?style=flat-square" alt="Version 1.15.6" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -52,7 +52,9 @@
 
 > **二开说明**：阳鸽是开源项目 [Teahouse（茶话间）](https://github.com/skyjt/teahouse) 的二次开发版本（GPL-3.0-only），仓库为 [YangZhongJia/YangGe](https://github.com/YangZhongJia/YangGe)。相对上游重做了品牌与界面，并新增 AI 分身 / 剪贴板 / 输入中提示 / AI 群总结 / 任务中心 / 双人角斗场 / ACP Agent 协作等能力。
 
-> **1.15.4 当前状态**：聊天互动新增「打水漂」——石头沿你和同事的消息头像连线连续弹跳，每次触水荡开涟漪，最后落在对方头像上；需双方均为 1.15.4+，旧版本会置灰并说明原因。同时修复小树林论坛的历史内容与旧版游标同步问题，并优化 AI 编程代码块的折叠体验。详见 [最近更新](#最近更新)。
+> **1.15.6 当前状态**：在 1.15.5 基础上合并本地 MCP / Agent 接口。新增仅监听 127.0.0.1 的本机接口、设置 → 通用开关（默认开启）、零依赖 CLI 与 stdio MCP 桥，并附带 Agent Skill；详见 [最近更新](#最近更新)。
+
+> **1.15.4 回顾**：聊天互动新增「打水漂」——石头沿你和同事的消息头像连线连续弹跳，每次触水荡开涟漪，最后落在对方头像上；需双方均为 1.15.4+，旧版本会置灰并说明原因。同时修复小树林论坛的历史内容与旧版游标同步问题，并优化 AI 编程代码块的折叠体验。详见 [最近更新](#最近更新)。
 
 ## 为什么做这个
 
@@ -65,6 +67,13 @@
 干脆自己写一个：免费开源、纯内网直连、从 Windows 7 到国产统信 UOS 再到 macOS 全平台覆盖、打开就会用。这就是阳鸽。
 
 ## 最近更新
+
+**v1.15.6**
+
+- **本地 MCP / Agent 接口**：在 1.15.5 基础上合并本机接口，仅监听 127.0.0.1 并使用随机 Bearer token 鉴权；支持查看状态、联系人、群聊、会话与历史消息，发送私聊 / 群聊消息（含 @ 与引用回复），以及长轮询接收新消息与状态事件。
+- **设置开关**：设置 → 通用新增「本地 MCP / Agent 接口」开关，默认开启；关闭后立即停止监听并清理运行时文件，面板实时显示运行状态与端口。
+- **CLI / MCP / Skill**：随包提供零依赖 CLI（`node cli/yangge.mjs`）、stdio MCP 桥（`node mcp/yangge-mcp.mjs`）与 `skills/yangge-messaging/SKILL.md`；安装包同步打包 `cli/`、`mcp/`、`skills/` 资源。
+- **升级说明**：无协议与数据库迁移；同时补齐中文 `docs/duel-arena.md`，修复双语文档校验。
 
 **v1.15.5**
 
