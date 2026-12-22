@@ -1155,6 +1155,12 @@ export interface SettingsView {
   defaultFileDir: string
   /** AI 分身配置 */
   ai: AiReplierSettings
+  /** 本地 MCP / Agent 接口：设置开关与运行状态 */
+  localApi: {
+    enabled: boolean
+    running: boolean
+    port: number | null
+  }
   clipboardFollow: { enabled: boolean; peerId: string }
   accent: 'indigo' | 'teal' | 'rose' | 'amber' | 'forest'
   chatBackground: 'plain' | 'dove' | 'dots' | 'aurora'
@@ -1347,6 +1353,8 @@ export interface AppSettingsPatch {
   accent?: 'indigo' | 'teal' | 'rose' | 'amber' | 'forest'
   chatBackground?: 'plain' | 'dove' | 'dots' | 'aurora'
   allowDirectFileSend?: boolean
+  /** 本地 MCP / Agent 接口开关 */
+  localApiEnabled?: boolean
   sound?: SettingsView['sound']
   sendKey?: SettingsView['sendKey']
   captureShortcut?: string
