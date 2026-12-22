@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -28,9 +28,9 @@ async function createRepository(): Promise<{ root: string; baseCommit: string; w
   const dir = await mkdtemp(join(tmpdir(), 'yangge-worktree-test-'))
   directories.push(dir)
   const root = join(dir, 'source repo with spaces')
-  const worktreeRoot = join(dir, 'app owned worktrees')
   await mkdir(root, { recursive: true })
-  await runGit(root, ['init', '-b', 'main'])
+  await runGit(root, ['init'])
+  await runGit(root, ['symbolic-ref', 'HEAD', 'refs/heads/main'])
   await runGit(root, ['config', 'user.name', 'YangGe Test'])
   await runGit(root, ['config', 'user.email', 'yangge@example.test'])
   await runGit(root, ['config', 'core.autocrlf', 'false'])
@@ -40,7 +40,9 @@ async function createRepository(): Promise<{ root: string; baseCommit: string; w
   await runGit(root, ['add', '.'])
   await runGit(root, ['commit', '-m', 'base'])
   const baseCommit = (await runGit(root, ['rev-parse', 'HEAD'])).trim()
-  return { root, baseCommit, worktreeRoot }
+  const canonicalRoot = await realpath(root)
+  const canonicalWorktreeRoot = join(await realpath(dir), 'app owned worktrees')
+  return { root: canonicalRoot, baseCommit, worktreeRoot: canonicalWorktreeRoot }
 }
 
 async function exists(path: string): Promise<boolean> {
