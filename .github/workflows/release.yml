@@ -22,35 +22,20 @@ env:
   ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
 
 jobs:
-  linux-debian10-uos20-x64:
-    name: Debian 10 / UOS 20 x64
+  linux-x64:
+    name: Ubuntu x64
     runs-on: ubuntu-22.04
-    container:
-      image: node:18-buster
     steps:
-      - name: 修正 Debian 10 archive 源并安装构建依赖
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat >/etc/apt/sources.list <<'EOF'
-          deb http://archive.debian.org/debian buster main contrib non-free
-          deb http://archive.debian.org/debian-security buster/updates main contrib non-free
-          deb http://archive.debian.org/debian buster-updates main contrib non-free
-          EOF
-          printf 'Acquire::Check-Valid-Until "false";\n' >/etc/apt/apt.conf.d/99no-check-valid-until
-          apt-get update
-          # rpm 已移除（决议 #206）：dist 只打 deb/AppImage，装 rpm 纯属浪费
-          apt-get install -y --no-install-recommends \
-            git ca-certificates python3 make g++ pkg-config dpkg fakeroot \
-            xvfb xauth dbus-x11 libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 \
-            xdg-utils libatspi2.0-0 libuuid1 libfuse2 libasound2 libgbm1 \
-            libdrm2 libx11-xcb1
-          rm -rf /var/lib/apt/lists/*
-
       - name: 拉取源码
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
 
       - name: 校验版本与 tag 一致性
         run: npm run check:version
@@ -64,55 +49,34 @@ jobs:
           key: downloads-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
           restore-keys: downloads-v1-${{ github.job }}-
 
-      - name: 缓存 Linux npm 下载
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: npm-buster-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-buster-v1-${{ github.job }}-
+      - name: 安装构建与运行依赖
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential python3 make g++ pkg-config dpkg fakeroot \
+            xvfb xauth dbus-x11 libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 \
+            xdg-utils libatspi2.0-0 libuuid1 libfuse2 libasound2 libgbm1 \
+            libdrm2 libx11-xcb1 libatk-bridge2.0-0 libcups2 libxshmfence1
+          sudo rm -rf /var/lib/apt/lists/*
 
-      - name: 安装依赖并只重建一次 Debian 10 native 模块
-        run: bash scripts/ci-install-linux.sh
+      - name: 安装 npm 依赖
+        run: npm ci
 
       - name: 五连验证
         shell: bash
         run: |
           set -euo pipefail
           npm test
-          npm run test:db
+          xvfb-run -a npm run test:db
           npm run typecheck
           npm run build
-          # CI 容器以 root 运行，Electron 启动冒烟需关闭 Chromium sandbox；应用运行时安全配置不变。
-          xvfb-run -a npx --no-install cross-env PANTRY_SMOKE=1 electron . --no-sandbox
+          # GitHub 托管 runner 以非 root 用户运行，保留 Chromium sandbox；仅测试环境需要 xvfb 显示。
+          xvfb-run -a npx --no-install cross-env PANTRY_SMOKE=1 electron .
 
-      - name: 构建 Debian 10 / UOS 20 x64 产物
-        env:
-          # 决议 #60：禁用打包硬链接优化 —— deb 归档内跨 /usr 与 /opt 的硬链接
-          # 条目会让 UOS 深度安装器解包失败（"断开的管道"）。
-          USE_HARD_LINKS: "false"
+      - name: 构建 Ubuntu x64 产物
         run: npx --no-install electron-builder --linux deb:x64 AppImage:x64 --publish never
-
-      - name: 校验 Linux 打包 native 模块 glibc 基线
-        run: node scripts/check-native-glibc.cjs
-
-      - name: 校验 deb 归档无硬链接且安装路径无中文（决议 #60）
-        shell: bash
-        run: |
-          set -euo pipefail
-          deb=$(ls release/YangGe-*-linux-amd64.deb)
-          mkdir -p /tmp/deb-verify
-          data=$(ar t "$deb" | grep '^data\.tar')
-          ar p "$deb" "$data" > "/tmp/deb-verify/$data"
-          listing=$(tar -tvf "/tmp/deb-verify/$data")
-          if grep -P '^h' <<< "$listing"; then
-            echo "deb 内含硬链接条目，UOS 深度安装器会失败" >&2
-            exit 1
-          fi
-          if grep -P '[\x{4e00}-\x{9fff}]' <<< "$listing"; then
-            echo "deb 安装路径含中文" >&2
-            exit 1
-          fi
-          echo "deb 校验通过：无硬链接、无中文路径"
 
       - name: 生成 SHA-256 清单
         shell: bash
@@ -126,95 +90,21 @@ jobs:
             echo "Linux 产物数量不足，期望 deb 与 AppImage 各一个。" >&2
             exit 1
           fi
-          sha256sum "${files[@]}" > SHA256SUMS-debian10-uos20-x64.txt
+          sha256sum "${files[@]}" > SHA256SUMS-linux-x64.txt
 
       - name: 上传 Linux 产物
         uses: actions/upload-artifact@v4
         with:
-          name: pantry-debian10-uos20-x64
+          name: yangge-linux-x64
           if-no-files-found: error
           compression-level: 0
           path: |
             release/YangGe-*-linux-amd64.deb
             release/YangGe-*-linux-x86_64.AppImage
-            release/SHA256SUMS-debian10-uos20-x64.txt
+            release/SHA256SUMS-linux-x64.txt
 
-  linux-debian10-uos20-arm64:
-    name: Debian 10 / UOS 20 arm64
-    runs-on: ubuntu-22.04-arm
-    container:
-      image: node:18-buster
-    steps:
-      - name: 修正 Debian 10 archive 源并安装 checkout 依赖
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat >/etc/apt/sources.list <<'EOF'
-          deb http://archive.debian.org/debian buster main contrib non-free
-          deb http://archive.debian.org/debian-security buster/updates main contrib non-free
-          deb http://archive.debian.org/debian buster-updates main contrib non-free
-          EOF
-          printf 'Acquire::Check-Valid-Until "false";\n' >/etc/apt/apt.conf.d/99no-check-valid-until
-          apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates
-          rm -rf /var/lib/apt/lists/*
-
-      - name: 拉取源码
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: 校验版本与 tag 一致性
-        run: npm run check:version
-
-      - name: 缓存 Electron 与打包工具下载
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ env.ELECTRON_CACHE }}
-            ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: downloads-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: downloads-v1-${{ github.job }}-
-
-      - name: 缓存 Linux npm 下载
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: npm-buster-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: npm-buster-v1-${{ github.job }}-
-
-      # 决议 #206：ffi 1.15.5 每次都要编译 C 扩展 + fpm 全家约 46s，gem 目录跨 run 缓存
-      - name: 缓存 fpm gem（决议 #206）
-        uses: actions/cache@v4
-        with:
-          path: |
-            /var/lib/gems
-            /usr/local/bin/fpm
-          key: gems-buster-arm64-ffi1.15.5-fpm1.9.3
-
-      # 决议 #300：安装钩子拆分由共享 ci-install-linux.sh 执行，native 只源码重建一次。
-      - name: 在 Debian 10 arm64 runner 容器内验证并打包
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash scripts/ci-linux-arm64.sh
-
-          echo "=== release files ==="
-          find release -maxdepth 1 -type f -print | sort
-
-      - name: 上传 Linux arm64 产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: pantry-debian10-uos20-arm64
-          if-no-files-found: error
-          compression-level: 0
-          path: |
-            release/YangGe-*-linux-arm64.deb
-            release/YangGe-*-linux-arm64.AppImage
-            release/SHA256SUMS-debian10-uos20-arm64.txt
-
-  windows7-x64:
-    name: Windows 7 x64
+  windows-x64:
+    name: Windows 10+ x64
     runs-on: windows-2022
     steps:
       - name: 拉取源码
@@ -225,7 +115,7 @@ jobs:
       - name: 安装 Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "18"
+          node-version: "20"
           cache: npm
 
       - name: 校验版本与 tag 一致性
@@ -261,7 +151,7 @@ jobs:
           Invoke-Checked npm @('run', 'build')
           Invoke-Checked npx @('--no-install', 'cross-env', 'PANTRY_SMOKE=1', 'electron', '.')
 
-      - name: 构建 Win7 x64 产物
+      - name: 构建 Windows 10+ x64 产物
         run: npx --no-install electron-builder --win --x64 --publish never
 
       - name: 生成 SHA-256 清单
@@ -278,124 +168,22 @@ jobs:
             $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($file.Name)"
           }
-          $lines | Set-Content release/SHA256SUMS-win7-x64.txt -Encoding ascii
+          $lines | Set-Content release/SHA256SUMS-win-x64.txt -Encoding ascii
 
       - name: 上传 Windows 产物
         uses: actions/upload-artifact@v4
         with:
-          name: yangge-win7-x64
+          name: yangge-win-x64
           if-no-files-found: error
           compression-level: 0
           path: |
             release/YangGe-*-win-x64-setup.exe
             release/YangGe-*-win-x64-portable.exe
-            release/SHA256SUMS-win7-x64.txt
-
-  windows7-ia32:
-    name: Windows 7 ia32（32 位）
-    runs-on: windows-2022
-    steps:
-      - name: 拉取源码
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: 安装 Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "18"
-          cache: npm
-
-      - name: 校验版本与 tag 一致性
-        run: npm run check:version
-
-      - name: 缓存 Electron 与打包工具下载
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ env.ELECTRON_CACHE }}
-            ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: downloads-v1-${{ github.job }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: downloads-v1-${{ github.job }}-
-
-      - name: 安装 npm 依赖
-        run: npm ci
-
-      - name: 五连验证
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          function Invoke-Checked {
-            param([string]$Command, [string[]]$Arguments)
-            & $Command @Arguments
-            if ($LASTEXITCODE -ne 0) {
-              exit $LASTEXITCODE
-            }
-          }
-
-          Invoke-Checked npm @('test')
-          Invoke-Checked npm @('run', 'test:db')
-          Invoke-Checked npm @('run', 'typecheck')
-          Invoke-Checked npm @('run', 'build')
-          Invoke-Checked npx @('--no-install', 'cross-env', 'PANTRY_SMOKE=1', 'electron', '.')
-
-      # npm ci 的 postinstall 先生成 runner 可执行的 x64 native 模块，五连验证完成后
-      # 再明确重建为 ia32；electron-builder 已关闭 npmRebuild，打包时会原样带入该模块。
-      - name: 重建并校验 ia32 native 模块
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          npm run rebuild:electron -- --arch=ia32
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/check-native-win-arch.cjs node_modules/better-sqlite3/build/Release/better_sqlite3.node ia32
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: 构建 Win7 ia32 产物
-        run: npx --no-install electron-builder --win --ia32 --publish never
-
-      - name: 校验打包后的 ia32 native 模块
-        shell: pwsh
-        run: |
-          $native = Get-ChildItem release -Recurse -Filter better_sqlite3.node | Where-Object {
-            $_.FullName -like '*win-ia32-unpacked*'
-          } | Select-Object -First 1
-          if (-not $native) {
-            Get-ChildItem release -Recurse | Select-Object FullName
-            throw "未找到 Win32 ia32 解包产物中的 better_sqlite3.node。"
-          }
-          node scripts/check-native-win-arch.cjs $native.FullName ia32
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: 生成 SHA-256 清单
-        shell: pwsh
-        run: |
-          $files = Get-ChildItem release -File | Where-Object {
-            $_.Name -like 'YangGe-*-win-ia32-setup.exe' -or $_.Name -like 'YangGe-*-win-ia32-portable.exe'
-          }
-          if ($files.Count -lt 2) {
-            Get-ChildItem release -File | Format-Table Name, Length
-            throw "Windows ia32 产物数量不足，期望 setup 与 portable 两个 exe。"
-          }
-          $lines = foreach ($file in $files) {
-            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($file.Name)"
-          }
-          $lines | Set-Content release/SHA256SUMS-win7-ia32.txt -Encoding ascii
-
-      - name: 上传 Windows ia32 产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: yangge-win7-ia32
-          if-no-files-found: error
-          compression-level: 0
-          path: |
-            release/YangGe-*-win-ia32-setup.exe
-            release/YangGe-*-win-ia32-portable.exe
-            release/SHA256SUMS-win7-ia32.txt
+            release/SHA256SUMS-win-x64.txt
 
   macos-arm64:
     name: macOS arm64 + x64
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - name: 拉取源码
         uses: actions/checkout@v4
@@ -495,10 +283,8 @@ jobs:
     permissions:
       contents: write
     needs:
-      - linux-debian10-uos20-x64
-      - linux-debian10-uos20-arm64
-      - windows7-x64
-      - windows7-ia32
+      - linux-x64
+      - windows-x64
       - macos-arm64
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     steps:
@@ -671,14 +457,10 @@ jobs:
             echo ""
             echo "| 平台 / Platform | 文件 / File | 说明 / Description |"
             echo "|---|---|---|"
-            echo "| Windows 7 SP1+ x64 | \`YangGe-${VERSION}-win-x64-setup.exe\` | NSIS 安装包 / installer |"
-            echo "| Windows 7 SP1+ x64 | \`YangGe-${VERSION}-win-x64-portable.exe\` | 便携版 / portable |"
-            echo "| Windows 7 SP1+ 32 位 / 32-bit | \`YangGe-${VERSION}-win-ia32-setup.exe\` | NSIS 安装包 / installer |"
-            echo "| Windows 7 SP1+ 32 位 / 32-bit | \`YangGe-${VERSION}-win-ia32-portable.exe\` | 便携版 / portable |"
-            echo "| Debian 10 / UOS 20 x64 | \`YangGe-${VERSION}-linux-amd64.deb\` | dpkg 安装包 / package |"
-            echo "| Debian 10 / UOS 20 x64 | \`YangGe-${VERSION}-linux-x86_64.AppImage\` | 通用 AppImage / portable AppImage |"
-            echo "| Debian 10 / UOS 20 arm64 | \`YangGe-${VERSION}-linux-arm64.deb\` | dpkg 安装包 / package |"
-            echo "| Debian 10 / UOS 20 arm64 | \`YangGe-${VERSION}-linux-arm64.AppImage\` | 通用 AppImage / portable AppImage |"
+            echo "| Windows 10+ x64 | \`YangGe-${VERSION}-win-x64-setup.exe\` | NSIS 安装包 / installer |"
+            echo "| Windows 10+ x64 | \`YangGe-${VERSION}-win-x64-portable.exe\` | 便携版 / portable |"
+            echo "| Ubuntu x64 | \`YangGe-${VERSION}-linux-amd64.deb\` | dpkg 安装包 / package |"
+            echo "| Ubuntu x64 | \`YangGe-${VERSION}-linux-x86_64.AppImage\` | 通用 AppImage / portable AppImage |"
             echo "| macOS arm64（M 系列 / Apple Silicon） | \`YangGe-${VERSION}-mac-arm64.dmg\` | 磁盘映像 / disk image |"
             echo "| macOS arm64（M 系列 / Apple Silicon） | \`YangGe-${VERSION}-mac-arm64.zip\` | 压缩包 / archive |"
             echo "| macOS Intel x64 | \`YangGe-${VERSION}-mac-x64.dmg\` | 磁盘映像 / disk image |"

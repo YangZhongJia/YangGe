@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { resolve } from 'node:path'
 import {
   IpcEvents,
   type AgentCoordinatorPlan,
@@ -19,6 +20,9 @@ import {
   type AgentTaskStore
 } from './agent-coordinator'
 import type { AgentTaskRecordInput } from '../../store/agent-task-repo'
+
+const PROJECT_PATH = resolve('project')
+const PLAIN_PATH = resolve('plain')
 
 const COORDINATOR = 'agent-coordinator'
 const IMPLEMENTER = 'agent-implementer'
@@ -48,7 +52,7 @@ function agent(id: string): AgentView {
 
 function createInput(nonce = 'login'): AgentTaskCreateInput {
   return {
-    repoPath: 'C:\\project',
+    repoPath: PROJECT_PATH,
     prompt: `修复${nonce}流程`,
     coordinatorAgentId: COORDINATOR,
     teamAgentIds: [IMPLEMENTER, REVIEWER, RESEARCHER]
@@ -448,7 +452,7 @@ describe('AgentCoordinator', () => {
       sourceBranch: 'main'
     })
     expect(workspaces.createCalls).toEqual([
-      { taskId: created.id, repoPath: 'C:\\project' }
+      { taskId: created.id, repoPath: PROJECT_PATH }
     ])
   })
 
@@ -515,7 +519,7 @@ describe('AgentCoordinator', () => {
 
     const created = await createTask(coordinator, {
       ...createInput(),
-      repoPath: 'C:\\plain',
+      repoPath: PLAIN_PATH,
       mode: 'plain'
     })
     value(await coordinator.start(created.id))
@@ -553,7 +557,7 @@ describe('AgentCoordinator', () => {
 
     const created = await createTask(coordinator, {
       ...createInput(),
-      repoPath: 'C:\\plain',
+      repoPath: PLAIN_PATH,
       mode: 'plain'
     })
     value(await coordinator.start(created.id))
