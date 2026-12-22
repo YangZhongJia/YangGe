@@ -3340,7 +3340,7 @@ async function onDrop(event: DragEvent): Promise<void> {
             :title="peerExternalNames.wechat ? tr('同时发到微信：{0}', { 0: peerExternalNames.wechat }) : tr('点开资料卡填写微信名称')"
             :disabled="externalSyncBusy"
             @click="toggleExternalSend('wechat')"
-          >微信</button>
+          >{{ tr('微信') }}</button>
           <button
             type="button"
             class="external-send-target dingtalk"
@@ -3349,7 +3349,7 @@ async function onDrop(event: DragEvent): Promise<void> {
             :title="peerExternalNames.dingtalk ? tr('同时发到钉钉：{0}', { 0: peerExternalNames.dingtalk }) : tr('点开资料卡填写钉钉名称')"
             :disabled="externalSyncBusy"
             @click="toggleExternalSend('dingtalk')"
-          >钉钉</button>
+          >{{ tr('钉钉') }}</button>
         </div>
         <button class="send" :disabled="sendDisabled" @click="send">{{ attachmentsSending ? tr('正在发送…') : pendingAttachments.length ? tr('发送（{0}）', { 0: pendingAttachments.length }) : tr('发送') }}</button>
       </div>

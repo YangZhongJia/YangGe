@@ -298,7 +298,7 @@ defineExpose({ addRemoteMark, addRemoteCursor, clearRemote, exportMarks })
       <button v-for="c in colors" :key="c" type="button" class="color-dot" :class="{ active: color === c }"
         :style="{ background: c }" :aria-label="tr('颜色 {0}', { 0: c })" @click="color = c"></button>
       <span class="board-sep"></span>
-      <button type="button" class="board-tool" :title="tr('清除')" :aria-label="tr('清除')" @click="clearBoard">清</button>
+      <button type="button" class="board-tool" :title="tr('清除')" :aria-label="tr('清除')" @click="clearBoard">{{ tr('清') }}</button>
       <button type="button" class="board-tool save" :title="tr('保存并发送到聊天')" :aria-label="tr('保存并发送到聊天')" @click="emit('save')">
         <PantryIcon name="download" :size="15" />
       </button>
