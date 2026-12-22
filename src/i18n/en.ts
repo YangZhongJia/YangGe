@@ -1543,5 +1543,11 @@ const english: Record<string, string> = {
   "出招失败，请稍后再试": "Move failed. Try again shortly.",
   "接受邀请失败": "Could not accept the invitation",
   "拒绝邀请失败": "Could not decline the invitation",
+  "本地 MCP / Agent 接口": "Local MCP / Agent API",
+  "允许本机 Agent 通过 CLI / MCP 以你的阳鸽身份收发消息；仅监听 127.0.0.1，关闭后立即停止监听。": "Allow local agents to read and send YangGe messages as you via CLI / MCP. Listens only on 127.0.0.1 and stops immediately when disabled.",
+  "启用本地接口": "Enable local API",
+  "默认开启；关闭后本机 Agent 无法读取会话或发送单聊/群聊消息。": "On by default; when disabled, local agents cannot read conversations or send direct/group messages.",
+  "运行中 · 127.0.0.1:{0}": "Running · 127.0.0.1:{0}",
+  "接口未运行，请稍后重试或重启阳鸽。": "API is not running. Try again later or restart YangGe.",
 }
 export default english

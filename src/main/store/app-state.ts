@@ -26,6 +26,18 @@ interface IdentityFile {
   createdAt: number
 }
 
+export interface LocalApiConfig {
+  /** 本地 MCP / Agent 接口（仅监听 127.0.0.1；默认开启） */
+  enabled: boolean
+}
+
+export const DEFAULT_LOCAL_API_CONFIG: LocalApiConfig = { enabled: true }
+
+export function normalizeLocalApiConfig(raw: unknown): LocalApiConfig {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_LOCAL_API_CONFIG }
+  return { enabled: (raw as Record<string, unknown>).enabled !== false }
+}
+
 export interface ConfigFile {
   nick: string
   company: string
@@ -42,6 +54,8 @@ export interface ConfigFile {
   notifications: boolean
   /** AI 分身（大模型代回，默认关闭） */
   ai: AiReplierConfig
+  /** 本地 MCP / Agent 接口（默认开启） */
+  localApi: LocalApiConfig
   clipboardFollow: ClipboardFollowConfig
   /** 主题色换装（决议 #327） */
   accent: string
@@ -246,6 +260,7 @@ export function saveAppSettings(
       ConfigFile,
       | 'notifications'
       | 'ai'
+      | 'localApi'
       | 'clipboardFollow'
       | 'accent'
       | 'chatBackground'
@@ -278,6 +293,7 @@ export function saveAppSettings(
   if (!state.config.ignoredScanRanges) state.config.ignoredScanRanges = {}
   if (patch.notifications !== undefined) state.config.notifications = patch.notifications
   if (patch.ai !== undefined) state.config.ai = normalizeAi(patch.ai)
+  if (patch.localApi !== undefined) state.config.localApi = normalizeLocalApiConfig(patch.localApi)
   if (patch.clipboardFollow !== undefined) state.config.clipboardFollow = normalizeClipboardFollow(patch.clipboardFollow)
   if (patch.accent !== undefined && ['indigo', 'teal', 'rose', 'amber', 'forest'].includes(patch.accent)) {
     state.config.accent = patch.accent
@@ -477,6 +493,7 @@ export function loadAppState(
       fileDir: '',
       notifications: true,
       ai: { ...DEFAULT_AI_REPLIER },
+      localApi: { ...DEFAULT_LOCAL_API_CONFIG },
       clipboardFollow: { ...DEFAULT_CLIPBOARD_FOLLOW },
       accent: 'indigo',
       chatBackground: 'dots',
@@ -513,6 +530,7 @@ export function loadAppState(
   config.setupDone = config.setupDone === true
   config.fileDir = typeof config.fileDir === 'string' ? config.fileDir : ''
   config.notifications = config.notifications !== false
+  config.localApi = normalizeLocalApiConfig(config.localApi)
   config.manualPeers = Array.isArray(config.manualPeers)
     ? config.manualPeers.filter((s): s is string => typeof s === 'string')
     : []
