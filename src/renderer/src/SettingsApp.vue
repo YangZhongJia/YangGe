@@ -672,6 +672,21 @@ async function toggleMessagePreview(value: boolean): Promise<void> {
   await saveApp({ showMessagePreview: value })
 }
 
+const localApiBusy = ref(false)
+async function toggleLocalApi(value: boolean): Promise<void> {
+  if (localApiBusy.value) return
+  localApiBusy.value = true
+  try {
+    const next = await window.pantry.saveAppSettings({ localApiEnabled: value })
+    syncForm(next)
+    flashSaved(tr('已保存'))
+  } catch {
+    flashSaved(tr('保存失败，请重试'))
+  } finally {
+    localApiBusy.value = false
+  }
+}
+
 // ---------- 剪贴板跟随（决议 #326） ----------
 const onlinePeers = ref<Array<{ nodeId: string; nick: string }>>([])
 async function reloadOnlinePeers(): Promise<void> {
@@ -1275,6 +1290,36 @@ async function confirmRemove(cidr: string): Promise<void> {
               </div>
               <NSwitch :value="settings.startupMotion" @update:value="toggleStartupMotion" />
             </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>{{ tr('本地 MCP / Agent 接口') }}</h2>
+              <p>{{ tr('允许本机 Agent 通过 CLI / MCP 以你的阳鸽身份收发消息；仅监听 127.0.0.1，关闭后立即停止监听。') }}</p>
+            </div>
+            <div class="setting-line">
+              <div>
+                <strong>{{ tr('启用本地接口') }}</strong>
+                <small>{{ tr('默认开启；关闭后本机 Agent 无法读取会话或发送单聊/群聊消息。') }}</small>
+              </div>
+              <NSwitch
+                :value="settings.localApi.enabled"
+                :disabled="localApiBusy"
+                @update:value="toggleLocalApi"
+              />
+            </div>
+            <p
+              v-if="settings.localApi.enabled"
+              class="local-api-status"
+              :class="settings.localApi.running && settings.localApi.port !== null ? 'lock-notice' : 'lock-error'"
+              role="status"
+            >
+              {{
+                settings.localApi.running && settings.localApi.port !== null
+                  ? tr('运行中 · 127.0.0.1:{0}', { 0: settings.localApi.port })
+                  : tr('接口未运行，请稍后重试或重启阳鸽。')
+              }}
+            </p>
           </div>
 
           <div class="panel">
@@ -3853,5 +3898,8 @@ async function confirmRemove(cidr: string): Promise<void> {
 }
 .lock-notice {
   color: var(--success, #047857);
+}
+.local-api-status {
+  margin: 8px 0 0;
 }
 </style>

@@ -219,6 +219,8 @@ import {
 } from './services/share'
 import { ConvRepo } from './store/conv-repo'
 import { MsgRepo, msgRowToView } from './store/msg-repo'
+import { LocalApiServer } from './local-api/server'
+import type { LocalApiPort } from './local-api/ports'
 import { FavoriteRepo } from './store/favorite-repo'
 import { QueueRepo } from './store/queue-repo'
 import { DedupRepo } from './store/dedup-repo'
@@ -393,6 +395,8 @@ if (!gotLock) {
   let porter: PorterService | null = null
   let search: SearchService | null = null
   let msgRepoRef: MsgRepo | null = null
+  let localApiServer: LocalApiServer | null = null
+  let localApiChain: Promise<void> = Promise.resolve()
   let favoriteRepo: FavoriteRepo | null = null
   let stickerRepo: StickerRepo | null = null
   let shareGrantsRepo: ShareGrantsRepo | null = null
@@ -1734,11 +1738,13 @@ if (!gotLock) {
       })
       const onMessage = (msg: MessageView): void => {
         diagnostics.record('message.state', { id: msg.id, status: msg.status, kind: msg.kind })
+        localApiServer?.publishMessage(msg)
         mainWindow?.webContents.send(IpcEvents.msgNew, msg)
         notifyIncoming(msg)
       }
       const onStatus = (ev: { id: string; status: string }): void => {
         diagnostics.record('message.state', { id: ev.id, status: ev.status })
+        localApiServer?.publishStatus(ev.id, ev.status as MessageView['status'])
         mainWindow?.webContents.send(IpcEvents.msgStatus, ev)
       }
       const onNudge = (ev: NudgeEvent): void => {
@@ -1980,6 +1986,8 @@ if (!gotLock) {
     }
     netState.transfer = files?.availability() ?? { available: false, port: tcpPort }
     mainWindow?.webContents.send(IpcEvents.netState, netState)
+    await refreshLocalApi()
+    broadcastSettings()
   }
 
   function reportCaptureFailure(
@@ -3382,6 +3390,172 @@ if (!gotLock) {
     return forward?.forward(msgId, clean) ?? { ok: 0, total: clean.length, messages: [] }
   })
 
+  function currentLocalApiSettings(): SettingsView['localApi'] {
+    return {
+      enabled: appState?.config.localApi.enabled !== false,
+      running: localApiServer?.running === true,
+      port: localApiServer?.port ?? null
+    }
+  }
+
+  function createLocalApiPort(): LocalApiPort {
+    return {
+      status: () => ({
+        version: app.getVersion(),
+        nodeId: appState?.nodeId ?? '',
+        nick: appState?.config.nick ?? ''
+      }),
+      listContacts: ({ query, onlineOnly }) => {
+        const needle = query.trim().toLowerCase()
+        return peerViews()
+          .filter((peer) => !onlineOnly || peer.online)
+          .map((peer) => ({
+            nodeId: peer.nodeId,
+            name: peer.remark.trim() || peer.nick,
+            online: peer.online,
+            company: peer.company,
+            dept: peer.dept,
+            team: peer.team
+          }))
+          .filter((peer) => {
+            if (!needle) return true
+            return [peer.name, peer.nodeId, peer.company, peer.dept, peer.team]
+              .some((value) => value.toLowerCase().includes(needle))
+          })
+      },
+      listGroups: () =>
+        (groups?.list() ?? []).map((group) => ({
+          groupId: group.groupId,
+          name: group.name,
+          ownerId: group.ownerId,
+          members: group.members.map((nodeId) => ({
+            nodeId,
+            name: resolvePeerDisplayName(nodeId) || nodeId
+          }))
+        })),
+      listConversations: () =>
+        (chat?.listConversations() ?? []).map((conv) => ({
+          ...conv,
+          name:
+            conv.type === 'group'
+              ? groups?.get(conv.peerId)?.name || conv.peerId
+              : resolvePeerDisplayName(conv.peerId) || conv.peerId
+        })),
+      listMessages: (input) => {
+        let convId = input.convId
+        if (!convId) {
+          if (input.peerId) convId = `single:${input.peerId}`
+          else if (input.groupId) convId = `group:${input.groupId}`
+        }
+        if (!convId || !chat) return []
+        return chat.pageMessages(convId, input.beforeSeq, input.limit)
+      },
+      getMessage: (id) => {
+        const row = msgRepoRef?.get(id)
+        return row ? msgRowToView(row) : null
+      },
+      sendMessage: (input) => {
+        if (input.to.type === 'group') {
+          return groups?.sendText(input.to.id, input.text, input.mentions, input.replyTo ?? undefined) ?? null
+        }
+        return chat?.sendText(input.to.id, input.text) ?? null
+      }
+    }
+  }
+
+  function localApiRuntimeFile(): string {
+    return join(app.getPath('userData'), 'local-api.json')
+  }
+
+  function removeLocalApiRuntimeFile(): void {
+    try {
+      rmSync(localApiRuntimeFile(), { force: true })
+    } catch (err) {
+      console.warn('[local-api] 清理运行时文件失败：', err)
+    }
+  }
+
+  async function stopLocalApi(): Promise<void> {
+    const current = localApiServer
+    localApiServer = null
+    if (!current) return
+    try {
+      await current.stop()
+    } catch (err) {
+      console.warn('[local-api] 停止失败：', err)
+    }
+  }
+
+  async function syncLocalApi(): Promise<void> {
+    const enabled = appState?.config.localApi.enabled !== false
+    const before = JSON.stringify(currentLocalApiSettings())
+    if (!enabled || isQuitting) {
+      await stopLocalApi()
+      removeLocalApiRuntimeFile()
+      if (!isQuitting && JSON.stringify(currentLocalApiSettings()) !== before) broadcastSettings()
+      return
+    }
+    if (localApiServer?.running) return
+    if (localApiServer) await stopLocalApi()
+    if (!appState || !chat || !groups || !msgRepoRef) {
+      const missing = [
+        !appState && 'appState',
+        !chat && 'chat',
+        !groups && 'groups',
+        !msgRepoRef && 'msgRepoRef'
+      ].filter(Boolean).join(',')
+      console.warn(`[local-api] 依赖尚未就绪，暂不启动：${missing}`)
+      diagnostics.record('network.listen', { kind: 'tcp', status: 'unavailable' })
+      if (!isQuitting) broadcastSettings()
+      return
+    }
+    const server = new LocalApiServer({
+      userDataDir: app.getPath('userData'),
+      port: createLocalApiPort()
+    })
+    try {
+      await server.start()
+      if (isQuitting || appState?.config.localApi.enabled === false) {
+        try {
+          await server.stop()
+        } catch (err) {
+          console.warn('[local-api] 停止失败：', err)
+        }
+        removeLocalApiRuntimeFile()
+        if (!isQuitting && JSON.stringify(currentLocalApiSettings()) !== before) broadcastSettings()
+        return
+      }
+      localApiServer = server
+      diagnostics.record('network.listen', { kind: 'tcp', port: server.port ?? 0, status: 'ready' })
+    } catch (err) {
+      localApiServer = null
+      diagnostics.record('network.listen', { kind: 'tcp', status: 'failed' }, err)
+      console.error('[local-api] 启动失败：', err)
+    }
+    if (!isQuitting) broadcastSettings()
+  }
+
+  function refreshLocalApi(): Promise<void> {
+    localApiChain = localApiChain
+      .then(() => syncLocalApi())
+      .catch((err) => {
+        console.error('[local-api] 状态同步失败：', err)
+      })
+    return localApiChain
+  }
+
+  function stopLocalApiOnChain(): Promise<void> {
+    localApiChain = localApiChain
+      .then(async () => {
+        await stopLocalApi()
+        removeLocalApiRuntimeFile()
+      })
+      .catch((err) => {
+        console.error('[local-api] 停止失败：', err)
+      })
+    return localApiChain
+  }
+
   function settingsView(): SettingsView {
     const c = appState?.config
     const fontScale = c && (c.fontScale === 110 || c.fontScale === 125) ? c.fontScale : 100
@@ -3400,6 +3574,7 @@ if (!gotLock) {
       fileDir: c?.fileDir ?? '',
       defaultFileDir: defaultFileDir(),
       ai: normalizeAi(c?.ai),
+      localApi: currentLocalApiSettings(),
       clipboardFollow: normalizeClipboardFollow(c?.clipboardFollow),
       accent: (['indigo', 'teal', 'rose', 'amber', 'forest'] as const).includes(c?.accent as never)
         ? (c?.accent as 'indigo' | 'teal' | 'rose' | 'amber' | 'forest')
@@ -4153,6 +4328,7 @@ if (!gotLock) {
       if (typeof p.notifications === 'boolean') clean.notifications = p.notifications
       if (isPresenceStatus(p.presenceStatus)) clean.presenceStatus = p.presenceStatus
       if (p.ai && typeof p.ai === 'object') clean.ai = normalizeAi(p.ai)
+      if (typeof p.localApiEnabled === 'boolean') clean.localApiEnabled = p.localApiEnabled
     if (p.clipboardFollow && typeof p.clipboardFollow === 'object') {
       clean.clipboardFollow = normalizeClipboardFollow(p.clipboardFollow)
     }
@@ -4212,7 +4388,12 @@ if (!gotLock) {
       const showHideShortcut = normalizeShortcut(p.showHideShortcut)
       if (showHideShortcut !== null) clean.showHideShortcut = showHideShortcut
       if (clean.language !== undefined && !await setLanguage(clean.language)) delete clean.language
-      saveAppSettings(appState, clean)
+      const { localApiEnabled, ...savePatch } = clean
+      saveAppSettings(
+        appState,
+        localApiEnabled === undefined ? savePatch : { ...savePatch, localApi: { enabled: localApiEnabled } }
+      )
+      if (localApiEnabled !== undefined) await refreshLocalApi()
       if (clean.language !== undefined) {
         refreshTrayLanguage(tray, mainWindow)
         syncSettingsWindowLanguage()
@@ -5056,6 +5237,7 @@ if (!gotLock) {
     diagnosticClosing = true
     remoteView.close()
     isQuitting = true
+    const localApiStopped = stopLocalApiOnChain()
     stopTrayUnreadFlash(tray)
     rangeSync?.stop()
     rangeSync = null
@@ -5099,7 +5281,10 @@ if (!gotLock) {
     }
     db = null
     let timer: ReturnType<typeof setTimeout>
-    void Promise.race([diagnostics.close(), new Promise<void>(resolve => { timer = setTimeout(resolve, 2000) })])
+    void Promise.race([
+      Promise.all([diagnostics.close(), localApiStopped]),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, 2000) })
+    ])
       .finally(() => { clearTimeout(timer); diagnosticQuit = true; app.quit() })
   })
 
