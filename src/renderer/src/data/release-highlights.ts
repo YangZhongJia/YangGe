@@ -10,6 +10,11 @@ export interface ReleaseHighlights {
  * 主窗按 localStorage 中的 lastSeenVersion 判断是否展示，避免每次启动重复弹出。
  */
 export const RELEASE_HIGHLIGHTS: Record<string, ReleaseHighlights> = {
+  '1.15.10': {
+    version: '1.15.10',
+    notes: ['修复 1.15.4 起节点资料能力位超过 16 个旧协议上限、被旧版客户端整包丢弃，导致部分同事长期刷新不到新版本与更新源的问题；打水漂能力改为按版本兼容判断。'],
+    fixed: true
+  },
   '1.15.9': {
     version: '1.15.9',
     notes: [

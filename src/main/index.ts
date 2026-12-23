@@ -150,6 +150,7 @@ import {
   isAvatarPresetValue,
   isPresenceStatus,
   isShareMode,
+  nudgeStoneSupported,
   normalizeNudgeStyle,
   type ClipboardPayload,
   type Envelope,
@@ -1723,7 +1724,13 @@ if (!gotLock) {
         aiReplier: aiPortRef,
         nameOf: resolvePeerDisplayName,
         isOnline: (peerId) => registry?.get(peerId)?.online === true,
-        peerCaps: (peerId) => registry?.get(peerId)?.profile.caps ?? null,
+        peerCaps: (peerId) => {
+          const profile = registry?.get(peerId)?.profile
+          if (!profile) return null
+          return nudgeStoneSupported(profile.ver, profile.caps) && !profile.caps.includes(CAPS.nudgeStone)
+            ? [...profile.caps, CAPS.nudgeStone]
+            : profile.caps
+        },
         probe: (peerId) => {
           discovery?.probeNode(peerId) // 打开会话 → 探活（F-DISC-8）
         },
@@ -1891,7 +1898,13 @@ if (!gotLock) {
         getSelfIp: currentLocalIpv4,
         peerClock,
         isOnline: (nodeId) => registry?.get(nodeId)?.online === true,
-        peerCaps: (nodeId) => registry?.get(nodeId)?.profile.caps ?? null,
+        peerCaps: (nodeId) => {
+          const profile = registry?.get(nodeId)?.profile
+          if (!profile) return null
+          return nudgeStoneSupported(profile.ver, profile.caps) && !profile.caps.includes(CAPS.nudgeStone)
+            ? [...profile.caps, CAPS.nudgeStone]
+            : profile.caps
+        },
         resolveDisplayName: resolvePeerDisplayName
       })
       groups.on('message', onMessage)
@@ -5151,7 +5164,6 @@ if (!gotLock) {
       CAPS.taskAssign,
       CAPS.duel,
       CAPS.forum,
-      CAPS.nudgeStone,
       ...updateCaps
     ], app.getPreferredSystemLanguages()[0] || app.getLocale())
     lockScreenActive = appState.config.lockEnabled

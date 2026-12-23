@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { decode, decodeTcpEnvelopeObject, encode, makeEnvelope } from './codec'
 import {
   AVATAR_MAX_BYTES,
+  CAPS,
+  DISCOVERY_PROBE_CAP,
   GROUP_IMG_AUTO_ACCEPT,
   GROUP_MAX_MEMBERS,
   LIMITS,
@@ -20,6 +22,18 @@ import {
   type SharePayload,
   type UpdateReqPayload
 } from '../../shared/protocol'
+
+describe('资料能力位兼容上限', () => {
+  it('默认广播的能力位不超过旧协议 16 个上限', () => {
+    // nst1 是 1.15.4 新增的第 17 个能力位，旧端会整包丢弃；改为按版本判断并不再广播。
+    const legacyCaps = [DISCOVERY_PROBE_CAP, ...Object.values(CAPS).filter((cap) => cap !== CAPS.nudgeStone)]
+    expect(legacyCaps.length).toBeLessThanOrEqual(LIMITS.caps)
+    const env = makeEnvelope<ProfilePayload>(MSG_TYPES.profile, 'node-aaaa', {
+      profile: makeProfile({ caps: legacyCaps })
+    })
+    expect(decode(encode(env)).ok).toBe(true)
+  })
+})
 
 describe('issue #48 接收结果协议', () => {
   it('delivered/failed 回执经 UDP 与 TCP 信封共用校验', () => {

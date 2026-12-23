@@ -184,9 +184,24 @@ export const CAPS = {
   duel: 'duel1',
   /** 小树林论坛：能收发 `forum` 报文（帖子/回复/回应/媒体请求）。 */
   forum: 'frm1',
-  /** 互动样式扩展：能渲染打水漂（`nudge.style = "stone"`）。旧端群发会整包拒绝。 */
+  /** 互动样式扩展的历史能力位：旧端可能仍声明；新版资料不再广播，改用版本号判断以守住 16 个 caps 的旧协议上限。 */
   nudgeStone: 'nst1'
 } as const
+
+/**
+ * 判断对端是否支持打水漂。
+ * 旧端资料 caps 上限为 16，新增 nst1 会让 17 个 caps 的资料被整包丢弃，
+ * 因此新版不再广播 nst1，改为按应用版本（1.15.4 起支持）兼容判断。
+ */
+export function nudgeStoneSupported(version: string | undefined, caps: readonly string[] | undefined): boolean {
+  if (caps?.includes(CAPS.nudgeStone)) return true
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? '')
+  if (!match) return false
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  const patch = Number(match[3])
+  return major > 1 || (major === 1 && (minor > 15 || (minor === 15 && patch >= 4)))
+}
 
 /**
  * 共享文件柜权限档（protocol §8.2 / 决议 #271）：

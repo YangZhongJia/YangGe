@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.9-3D8B6B?style=flat-square" alt="Version 1.15.9" />
+    <img src="https://img.shields.io/badge/version-1.15.10-3D8B6B?style=flat-square" alt="Version 1.15.10" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -67,6 +67,10 @@
 干脆自己写一个：免费开源、纯内网直连、从 Windows 7 到国产统信 UOS 再到 macOS 全平台覆盖、打开就会用。这就是阳鸽。
 
 ## 最近更新
+
+**v1.15.10**
+
+- **修复部分同事收不到升级提示**：1.15.4 起节点资料多了一个能力位，总数达到 17 个，超过旧协议 16 个上限，旧版客户端会丢弃整包，导致一直沿用旧版本与旧能力资料。现在打水漂改为按版本兼容判断，资料恢复为 16 个能力位。
 
 **v1.15.9**
 

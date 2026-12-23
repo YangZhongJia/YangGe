@@ -76,6 +76,7 @@ import type { PkGame } from '../../../shared/pk'
 import type { DuelAction } from '../../../shared/duel'
 import {
   CAPS,
+  nudgeStoneSupported,
   MENTION_ALL,
   NUDGE_MIN_INTERVAL_MS,
   RECALL_WINDOW_MS,
@@ -533,16 +534,16 @@ const canSendInteraction = computed(() => {
     ? canSend.value && onlineGroupRecipientCount.value > 0
     : peerOnline.value
 })
-// 打水漂需要双方都声明 nst1；旧端收到会整包丢弃，故发送前先禁用并说明。
+// 打水漂自 1.15.4 起支持；旧端资料严格校验 16 个 caps，故新版不再广播 nst1，按版本或旧能力位判断。
 const peerSupportsStone = computed(() =>
   isGroup.value
-    ? group.value?.members.some(
-        (id) =>
-          id !== chatStore.selfId &&
-          peersStore.byId(id)?.online === true &&
-          (peersStore.byId(id)?.caps ?? []).includes(CAPS.nudgeStone)
-      ) ?? false
-    : (peer.value?.caps ?? []).includes(CAPS.nudgeStone)
+    ? group.value?.members.some((id) => {
+        const member = peersStore.byId(id)
+        return id !== chatStore.selfId && member?.online === true && nudgeStoneSupported(member.ver, member.caps)
+      }) ?? false
+    : peer.value
+      ? nudgeStoneSupported(peer.value.ver, peer.value.caps)
+      : false
 )
 const canSendStone = computed(() => canSendInteraction.value && peerSupportsStone.value)
 const stoneDisabledReason = computed(() =>

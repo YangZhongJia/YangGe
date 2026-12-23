@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeNudgeStyle } from './protocol'
+import { nudgeStoneSupported, normalizeNudgeStyle } from './protocol'
 import {
   buildNudgeFlight,
   nudgeFlightDuration,
@@ -13,6 +13,18 @@ describe('nudge interaction payload', () => {
     expect(normalizeNudgeStyle('stone')).toBe('stone')
     expect(normalizeNudgeStyle('bomb')).toBeUndefined()
     expect(normalizeNudgeStyle(undefined)).toBeUndefined()
+  })
+})
+
+describe('nudge stone capability', () => {
+  it('按版本或历史能力位判断，1.15.4 起支持', () => {
+    expect(nudgeStoneSupported('1.15.3', [])).toBe(false)
+    expect(nudgeStoneSupported('1.15.4', [])).toBe(true)
+    expect(nudgeStoneSupported('1.15.10', [])).toBe(true)
+    expect(nudgeStoneSupported('1.16.0', [])).toBe(true)
+    expect(nudgeStoneSupported('2.0.0', [])).toBe(true)
+    expect(nudgeStoneSupported('1.15.3', ['nst1'])).toBe(true)
+    expect(nudgeStoneSupported(undefined, undefined)).toBe(false)
   })
 })
 
