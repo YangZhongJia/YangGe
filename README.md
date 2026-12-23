@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.6-3D8B6B?style=flat-square" alt="Version 1.15.6" />
+    <img src="https://img.shields.io/badge/version-1.15.7-3D8B6B?style=flat-square" alt="Version 1.15.7" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -52,7 +52,7 @@
 
 > **二开说明**：阳鸽是开源项目 [Teahouse（茶话间）](https://github.com/skyjt/teahouse) 的二次开发版本（GPL-3.0-only），仓库为 [YangZhongJia/YangGe](https://github.com/YangZhongJia/YangGe)。相对上游重做了品牌与界面，并新增 AI 分身 / 剪贴板 / 输入中提示 / AI 群总结 / 任务中心 / 双人角斗场 / ACP Agent 协作等能力。
 
-> **1.15.6 当前状态**：在 1.15.5 基础上合并本地 MCP / Agent 接口。新增仅监听 127.0.0.1 的本机接口、设置 → 通用开关（默认开启）、零依赖 CLI 与 stdio MCP 桥，并附带 Agent Skill；详见 [最近更新](#最近更新)。
+> **1.15.7 当前状态**：本地 MCP / Agent 接口新增发送图片能力：`POST /v1/images`、CLI `send-image` 与 MCP `yangge_send_image`；仅接受本机图片绝对路径，并复用既有图片校验与文件服务。详见 [最近更新](#最近更新)。
 
 > **1.15.4 回顾**：聊天互动新增「打水漂」——石头沿你和同事的消息头像连线连续弹跳，每次触水荡开涟漪，最后落在对方头像上；需双方均为 1.15.4+，旧版本会置灰并说明原因。同时修复小树林论坛的历史内容与旧版游标同步问题，并优化 AI 编程代码块的折叠体验。详见 [最近更新](#最近更新)。
 
@@ -67,6 +67,13 @@
 干脆自己写一个：免费开源、纯内网直连、从 Windows 7 到国产统信 UOS 再到 macOS 全平台覆盖、打开就会用。这就是阳鸽。
 
 ## 最近更新
+
+**v1.15.7**
+
+- **本地接口支持发图片**：本地 MCP / Agent 接口新增 `POST /v1/images`，可用本机图片绝对路径向联系人或群聊发送图片消息。
+- **CLI / MCP 工具**：新增 CLI `send-image (--peer|--group) --path <file>` 与 MCP 工具 `yangge_send_image`，并同步更新 `skills/yangge-messaging/SKILL.md`。
+- **校验与安全**：仅接受本机图片绝对路径（png/jpg/jpeg/gif/webp/bmp），格式、可预览性与大小限制复用阳鸽既有图片校验与文件服务；发送前仍需确认目标与内容，消息正文不可信的规则不变。
+- **升级说明**：无协议与数据库迁移，不影响现有消息、群聊、文件传输、论坛与 AI 能力。
 
 **v1.15.6**
 

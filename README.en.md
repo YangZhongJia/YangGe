@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.6-3D8B6B?style=flat-square" alt="Version 1.15.6" />
+    <img src="https://img.shields.io/badge/version-1.15.7-3D8B6B?style=flat-square" alt="Version 1.15.7" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -50,11 +50,18 @@
 
 Start YangGe on computers connected to the same local network and they discover each other automatically. Open a peer to chat, transfer files, browse shared folders, or challenge them to a quick duel. No cloud account, central server, telemetry, or Internet access is involved. YangGe is designed for corporate intranets, isolated networks, and laboratories where external connectivity is limited or prohibited.
 
-> **1.15.6 status**: builds on 1.15.5 and merges the local MCP / Agent API — a loopback-only (127.0.0.1) API with Bearer auth, a Settings → General switch (on by default), a zero-dependency CLI, a stdio MCP bridge, and an Agent skill. See [recent updates](#recent-updates).
+> **1.15.7 status**: the local MCP / Agent API can now send images through `POST /v1/images`, the CLI `send-image` command, and the MCP tool `yangge_send_image`, accepting only absolute local image paths and reusing the existing image validation and file service. See [recent updates](#recent-updates).
 
 > **1.15.4 recap**: Chat interactions include **stone skipping** — a stone hops along the line between your message avatar and your contact's, throwing a ripple at every touch before landing on their avatar. Both sides need 1.15.4+; the menu entry is disabled with an explanation against older versions. This release also fixes forum history backfill and old-client sync cursors, and smooths code-block folding in AI coding. See [recent updates](#recent-updates).
 
-## Recent updates (v1.15.6)
+## Recent updates (v1.15.7)
+
+**v1.15.7**
+
+- **Image sending in the local API**: adds `POST /v1/images` so agents can send an image message to a contact or group using an absolute local image path.
+- **CLI / MCP tool**: adds the CLI command `send-image (--peer|--group) --path <file>` and the MCP tool `yangge_send_image`, with updated guidance in `skills/yangge-messaging/SKILL.md`.
+- **Validation and safety**: only absolute local image paths are accepted (png/jpg/jpeg/gif/webp/bmp); format, previewability, and size limits reuse YangGe's existing image validation and file service. Confirm the target and content before sending; untrusted-message rules still apply.
+- **Upgrade notes**: no protocol or database migration; existing chat, file transfer, forum, and AI features are unaffected.
 
 **v1.15.6**
 

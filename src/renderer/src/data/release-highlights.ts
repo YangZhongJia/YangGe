@@ -10,6 +10,15 @@ export interface ReleaseHighlights {
  * 主窗按 localStorage 中的 lastSeenVersion 判断是否展示，避免每次启动重复弹出。
  */
 export const RELEASE_HIGHLIGHTS: Record<string, ReleaseHighlights> = {
+  '1.15.7': {
+    version: '1.15.7',
+    notes: [
+      '本地 MCP / Agent 接口支持发送图片：新增 POST /v1/images、CLI send-image 与 MCP 工具 yangge_send_image。',
+      '仅接受本机图片绝对路径（png/jpg/jpeg/gif/webp/bmp），格式、可预览性与大小限制复用既有图片校验与文件服务。',
+      '无需协议或数据库迁移。'
+    ],
+    fixed: false
+  },
   '1.15.6': {
     version: '1.15.6',
     notes: [
