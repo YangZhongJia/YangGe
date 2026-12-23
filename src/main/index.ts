@@ -34,6 +34,8 @@ import { isDuelAction } from '../shared/duel'
 import { truncateUtf8 } from './util/utf8'
 import { DiagnosticsService, diagnosticEnvironment } from './services/diagnostics'
 import { setupDiagnosticsUi } from './services/diagnostics-ui'
+import { RemotePcService } from './services/remote-pc/service'
+import { captureRemoteScreens } from './services/remote-pc/electron-capture'
 import { isLanguage, setLanguage, tr } from '../i18n'
 import {
   app,
@@ -397,6 +399,7 @@ if (!gotLock) {
   let msgRepoRef: MsgRepo | null = null
   let localApiServer: LocalApiServer | null = null
   let localApiChain: Promise<void> = Promise.resolve()
+  let remotePcService: RemotePcService | null = null
   let favoriteRepo: FavoriteRepo | null = null
   let stickerRepo: StickerRepo | null = null
   let shareGrantsRepo: ShareGrantsRepo | null = null
@@ -4440,6 +4443,33 @@ if (!gotLock) {
     return settingsView()
   })
 
+  ipcMain.handle(IpcChannels.remotePcStatus, () => {
+    if (!remotePcService) throw new Error('远程电脑服务尚未就绪')
+    return remotePcService.status()
+  })
+
+  ipcMain.handle(IpcChannels.remotePcSave, async (_event, input: unknown) => {
+    if (!remotePcService) throw new Error('远程电脑服务尚未就绪')
+    return remotePcService.save(input)
+  })
+
+  ipcMain.handle(IpcChannels.remotePcNewToken, (): string => {
+    return remotePcService?.newToken() ?? ''
+  })
+
+  ipcMain.handle(IpcChannels.remotePcCopyConfig, () => {
+    if (!remotePcService) return { ok: false, error: '远程电脑服务尚未就绪' }
+    const result = remotePcService.copyConfig()
+    if (result.ok && result.text) clipboard.writeText(result.text)
+    return result
+  })
+
+  ipcMain.handle(IpcChannels.remotePcOpenInfo, async (): Promise<boolean> => {
+    if (!remotePcService) return false
+    const error = await shell.openPath(remotePcService.infoFilePath())
+    return !error
+  })
+
   let lockFailures = 0
   let lockCooldownUntil = 0
   let faceFailures = 0
@@ -5225,6 +5255,13 @@ if (!gotLock) {
       callback({ error: -6 })
     })
 
+    remotePcService = new RemotePcService({
+      userDataDir: app.getPath('userData'),
+      desktopDir: app.getPath('desktop'),
+      version: app.getVersion(),
+      captureScreenshot: captureRemoteScreens
+    })
+    void remotePcService.init()
     createMainWindow()
     tray = setupTray({
       showWindow: showMainWindow,
@@ -5263,6 +5300,8 @@ if (!gotLock) {
     remoteView.close()
     isQuitting = true
     const localApiStopped = stopLocalApiOnChain()
+    const remotePcStopped = remotePcService ? remotePcService.stop() : Promise.resolve()
+    remotePcService = null
     stopTrayUnreadFlash(tray)
     rangeSync?.stop()
     rangeSync = null
@@ -5307,7 +5346,7 @@ if (!gotLock) {
     db = null
     let timer: ReturnType<typeof setTimeout>
     void Promise.race([
-      Promise.all([diagnostics.close(), localApiStopped]),
+      Promise.all([diagnostics.close(), localApiStopped, remotePcStopped]),
       new Promise<void>(resolve => { timer = setTimeout(resolve, 2000) })
     ])
       .finally(() => { clearTimeout(timer); diagnosticQuit = true; app.quit() })

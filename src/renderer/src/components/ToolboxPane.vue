@@ -7,13 +7,19 @@ import { useCabinetStore } from '../stores/cabinet'
 // 工具箱首页：只做入口分发，不放业务状态。
 // 录屏与文件柜从这里进入二级页；导航栏只保留「工具箱」一个入口。
 
-const emit = defineEmits<{ open: [page: 'record' | 'cabinet'] }>()
+const emit = defineEmits<{ open: [page: 'record' | 'cabinet' | 'remote-pc'] }>()
 
 const cabinet = useCabinetStore()
 const recordings = ref<RecordingView[]>([])
 const loadingRecordings = ref(false)
+const remotePcStatus = ref<{ enabled: boolean; running: boolean; port: number } | null>(null)
 
 const recordingCount = computed(() => recordings.value.length)
+const remotePcLabel = computed(() => {
+  if (!remotePcStatus.value) return tr('正在读取…')
+  if (remotePcStatus.value.running) return tr('运行中 · 端口 {0}', { 0: remotePcStatus.value.port })
+  return remotePcStatus.value.enabled ? tr('已启用 · 未运行') : tr('未启用')
+})
 
 const cabinetStatus = computed(() => {
   if (!cabinet.shareRoot) return tr('未开启共享')
@@ -34,6 +40,11 @@ async function loadRecordings(): Promise<void> {
 onMounted(() => {
   void loadRecordings()
   void cabinet.init()
+  void window.pantry.getRemotePcStatus().then((status) => {
+    remotePcStatus.value = { enabled: status.enabled, running: status.running, port: status.port }
+  }).catch(() => {
+    remotePcStatus.value = null
+  })
 })
 </script>
 
@@ -50,7 +61,7 @@ onMounted(() => {
       </span>
       <div class="toolbox-title">
         <h1>{{ tr('工具箱') }}</h1>
-        <p>{{ tr('录屏与文件柜都收在这里，只在本机与内网使用。') }}</p>
+        <p>{{ tr('录屏、文件柜与远程电脑都收在这里，只在本机与内网使用。') }}</p>
       </div>
     </header>
 
@@ -67,6 +78,25 @@ onMounted(() => {
           <strong>{{ tr('录屏') }}</strong>
           <span>{{ tr('录制屏幕或窗口，自动转成 MP4，只保存在本机。') }}</span>
           <small>{{ loadingRecordings ? tr('正在读取…') : tr('最近 {0} 个录像', { 0: recordingCount }) }}</small>
+        </span>
+        <svg class="tool-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m9.5 6 6 6-6 6" />
+        </svg>
+      </button>
+
+      <button type="button" class="tool-card" @click="emit('open', 'remote-pc')">
+        <span class="tool-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3.2" y="4.6" width="17.6" height="11.6" rx="2" />
+            <path d="M8.4 20h7.2" />
+            <path d="M12 16.2V20" />
+            <path d="M8.2 9.4h2.1l1.7 2.2 1.7-2.2h2.1" />
+          </svg>
+        </span>
+        <span class="tool-copy">
+          <strong>{{ tr('远程电脑') }}</strong>
+          <span>{{ tr('让本机 AI 通过 MCP 远程执行命令、读写文件、管理进程与截屏；仅限内网。') }}</span>
+          <small>{{ remotePcLabel }}</small>
         </span>
         <svg class="tool-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="m9.5 6 6 6-6 6" />
@@ -99,7 +129,7 @@ onMounted(() => {
         <path d="M12 11v5.2" />
         <path d="M12 7.9h.01" />
       </svg>
-      <span>{{ tr('这些工具不会访问外网；文件与录像都留在本机。') }}</span>
+      <span>{{ tr('这些工具不会访问外网；文件、录像与远程连接都留在本机与内网。') }}</span>
     </p>
   </section>
 </template>

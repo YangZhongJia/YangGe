@@ -10,7 +10,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.7-3D8B6B?style=flat-square" alt="Version 1.15.7" />
+    <img src="https://img.shields.io/badge/version-1.15.8-3D8B6B?style=flat-square" alt="Version 1.15.8" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -52,7 +52,7 @@
 
 > **二开说明**：阳鸽是开源项目 [Teahouse（茶话间）](https://github.com/skyjt/teahouse) 的二次开发版本（GPL-3.0-only），仓库为 [YangZhongJia/YangGe](https://github.com/YangZhongJia/YangGe)。相对上游重做了品牌与界面，并新增 AI 分身 / 剪贴板 / 输入中提示 / AI 群总结 / 任务中心 / 双人角斗场 / ACP Agent 协作等能力。
 
-> **1.15.7 当前状态**：本地 MCP / Agent 接口新增发送图片能力：`POST /v1/images`、CLI `send-image` 与 MCP `yangge_send_image`；仅接受本机图片绝对路径，并复用既有图片校验与文件服务。详见 [最近更新](#最近更新)。
+> **1.15.8 当前状态**：工具箱新增「远程电脑」——内置被控端 MCP 服务，可配置端口、允许来源与 Token；控制端 AI 连接后能远程执行 PowerShell、读写文件、管理后台进程与截屏。仅在局域网或 Tailscale 等私有网络使用，切勿做公网端口映射。详见 [最近更新](#最近更新)。
 
 > **1.15.4 回顾**：聊天互动新增「打水漂」——石头沿你和同事的消息头像连线连续弹跳，每次触水荡开涟漪，最后落在对方头像上；需双方均为 1.15.4+，旧版本会置灰并说明原因。同时修复小树林论坛的历史内容与旧版游标同步问题，并优化 AI 编程代码块的折叠体验。详见 [最近更新](#最近更新)。
 
@@ -67,6 +67,13 @@
 干脆自己写一个：免费开源、纯内网直连、从 Windows 7 到国产统信 UOS 再到 macOS 全平台覆盖、打开就会用。这就是阳鸽。
 
 ## 最近更新
+
+**v1.15.8**
+
+- **工具箱新增「远程电脑」**：内含被控端 MCP 服务（`/mcp`）与配置页，不依赖单独安装 RemotePcClient 或打包 Python/Qt。支持 `shell_exec`、`read_file`、`write_file`、`tail_file`、`list_directory`、`system_info`、`start_process`、`get_process_output`、`kill_process`、`take_screenshot` 10 个工具。
+- **配置与接入**：界面可设置端口、允许来源（IPv4 / CIDR，默认本机所在 `/24`）、展示地址与 Token（自动生成 64 位十六进制）；支持复制 `mcpServers` 配置，并导出桌面 `RemotePcClient-AI配置.json` 与接入信息。
+- **安全边界**：接口仅监听内网地址，Token 使用 Bearer 鉴权，应用层再校验来源白名单；服务随阳鸽启动，关闭阳鸽或本功能即停止。Token 等同远程命令与文件读写权限，仅限内网或 Tailscale 等私有网络使用。
+- **无协议与数据库迁移**。
 
 **v1.15.7**
 
@@ -358,6 +365,7 @@
 ### 基础能力
 
 - **录屏工具箱**：屏幕/窗口、麦克风、1080p/720p/原尺寸、30/60 帧、暂停录制；停止后自动转换为 MP4，并提供最近录像列表。
+- **远程电脑**：工具箱内置被控端 MCP 服务（`/mcp`），可让控制端 AI 远程执行 PowerShell、读写文件、管理后台进程与截屏；可配端口、允许来源、展示地址与 Token。10 个工具：`shell_exec` / `read_file` / `write_file` / `tail_file` / `list_directory` / `system_info` / `start_process` / `get_process_output` / `kill_process` / `take_screenshot`。仅限内网或 Tailscale 私有网络使用。
 - **本地历史与全文检索**：SQLite WAL + FTS，全局搜索联系人、群聊与消息；单会话历史搜索；本地备份导出与换机迁移。
 - **多语言**：简体中文 / English 即时切换，全窗口同步。
 - **局域网自更新**：安装包自留成源，P2P 拉包后一键静默安装并重启，全程零服务器、零外网。

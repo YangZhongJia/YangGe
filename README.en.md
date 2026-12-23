@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.7-3D8B6B?style=flat-square" alt="Version 1.15.7" />
+    <img src="https://img.shields.io/badge/version-1.15.8-3D8B6B?style=flat-square" alt="Version 1.15.8" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -50,11 +50,18 @@
 
 Start YangGe on computers connected to the same local network and they discover each other automatically. Open a peer to chat, transfer files, browse shared folders, or challenge them to a quick duel. No cloud account, central server, telemetry, or Internet access is involved. YangGe is designed for corporate intranets, isolated networks, and laboratories where external connectivity is limited or prohibited.
 
-> **1.15.7 status**: the local MCP / Agent API can now send images through `POST /v1/images`, the CLI `send-image` command, and the MCP tool `yangge_send_image`, accepting only absolute local image paths and reusing the existing image validation and file service. See [recent updates](#recent-updates).
+> **1.15.8 status**: Toolbox adds **Remote PC** — a built-in controlled-end MCP service with configurable port, allowed sources and token. A controller AI can run PowerShell, read/write files, manage background processes and take screenshots remotely. Use it only on a LAN or a private network such as Tailscale, never expose it to the public internet. See [recent updates](#recent-updates).
 
 > **1.15.4 recap**: Chat interactions include **stone skipping** — a stone hops along the line between your message avatar and your contact's, throwing a ripple at every touch before landing on their avatar. Both sides need 1.15.4+; the menu entry is disabled with an explanation against older versions. This release also fixes forum history backfill and old-client sync cursors, and smooths code-block folding in AI coding. See [recent updates](#recent-updates).
 
-## Recent updates (v1.15.7)
+## Recent updates (v1.15.8)
+
+**v1.15.8**
+
+- **Remote PC in Toolbox**: includes a built-in controlled-end MCP service (`/mcp`) and settings page; no separate RemotePcClient install or bundled Python/Qt. Ten tools: `shell_exec`, `read_file`, `write_file`, `tail_file`, `list_directory`, `system_info`, `start_process`, `get_process_output`, `kill_process`, `take_screenshot`.
+- **Configuration and onboarding**: configure port, allowed sources (IPv4 / CIDR, default local `/24`), display address and token (random 64-hex generated). Copy the `mcpServers` snippet or export `RemotePcClient-AI配置.json` and connection info to the desktop.
+- **Safety boundary**: listens on LAN interfaces only, requires Bearer token auth, and enforces an application-level source allowlist. The service starts with YangGe and stops when YangGe or the feature is closed. The token equals remote command and file permissions — private networks only.
+- **No protocol or database migration**.
 
 **v1.15.7**
 
@@ -326,6 +333,7 @@ Moving a file or sending a short message inside an office network should be effo
 - **Built-in screenshot utility** — One-key global shortcut capture; rectangular selection, pencil, arrows, mosaic, and in-place single-line text annotations; includes a magnifier and coordinate/color inspector; compatible with Linux Wayland and X11 environments.
 - **View-only screen assistance** — Request from a private chat; the peer consents and selects a screen each time. An independent viewer provides Auto and 3/5/10 fps modes with immediate stop. Plaintext LAN transport; local loopback and synthetic Electron capture are validated, while physical-screen permissions and target performance remain pending. See [technical boundaries](docs/en/tech-design.md#remote-view).
 - **Screen recorder tool** — screen/window, microphone, 1080p/720p/native, 30/60 fps, pause; stops into MP4 with a recent-recordings list.
+- **Remote PC** — Toolbox includes a controlled-end MCP server (`/mcp`) that lets a controller AI run PowerShell, read/write files, manage background processes and take screenshots; configurable port, allowed sources, display address and token. Ten tools: `shell_exec` / `read_file` / `write_file` / `tail_file` / `list_directory` / `system_info` / `start_process` / `get_process_output` / `kill_process` / `take_screenshot`. Private networks such as LAN or Tailscale only.
 - **Local history & full-text search** — Powered by SQLite WAL mode and FTS full-text index; quickly search contacts, groups, and message history globally or filter within a specific chat; supports local backup export and device migration.
 - **Lock screen & what's new** — Optional 6-digit lock screen with a minimal morning background; a dove follows the active PIN slot and returns to the icon after six digits; the PIN is stored only as a salted hash. After an update, the first visit summarizes new features and known bug fixes for the current version.
 - **Bilingual interface switching** — Native support for Simplified Chinese and English; switch instantly across all active windows via Settings → General → Language; fresh installations initialize automatically based on system locale.

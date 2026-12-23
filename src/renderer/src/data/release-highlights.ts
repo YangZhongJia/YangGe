@@ -10,6 +10,15 @@ export interface ReleaseHighlights {
  * 主窗按 localStorage 中的 lastSeenVersion 判断是否展示，避免每次启动重复弹出。
  */
 export const RELEASE_HIGHLIGHTS: Record<string, ReleaseHighlights> = {
+  '1.15.8': {
+    version: '1.15.8',
+    notes: [
+      '工具箱新增「远程电脑」：内置被控端 MCP 服务，支持 shell_exec、read_file、write_file、tail_file、list_directory、system_info、start_process、get_process_output、kill_process、take_screenshot。',
+      '可在界面配置端口、允许来源（IPv4/CIDR）、展示地址与 Token；默认生成随机 Token、默认只放行本机所在网段，并支持一键复制 MCP 配置与导出桌面接入文件。',
+      '服务仅监听内网，随阳鸽启动，关闭阳鸽或本功能即停止；Token 等同远程命令权限，仅限内网或 Tailscale 等私有网络使用。'
+    ],
+    fixed: false
+  },
   '1.15.7': {
     version: '1.15.7',
     notes: [

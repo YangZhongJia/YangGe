@@ -9,6 +9,7 @@ import type { PkGame, PkRefView } from './pk'
 import type { DuelAction, DuelCommandResult, DuelStateEvent, DuelView } from './duel'
 import type { ForumBoard, ForumEmoji, ForumIdentity } from './forum'
 import type { ToolEditPreview } from './tool-edit'
+import type { RemotePcConfig, RemotePcCopyResult, RemotePcSaveResult, RemotePcStatus } from './remote-pc'
 export type { ForumBoard, ForumEmoji, ForumIdentity } from './forum'
 import type { ScreenAvailability, ScreenState, ScreenSource, ScreenMode, ScreenImage, ScreenSample, ScreenRequestResult, ScreenMark, ScreenCursorMark } from './remote-view'
 export interface RecordingSource { id: string; name: string; thumbnail: string; appIcon: string }
@@ -285,7 +286,13 @@ export const IpcChannels = {
   workTaskBadgeGet: 'work-task:badge-get',
   workTaskAssign: 'work-task:assign',
   workTaskAssignmentRespond: 'work-task:assignment-respond',
-  workTaskAssignmentStatus: 'work-task:assignment-status'
+  workTaskAssignmentStatus: 'work-task:assignment-status',
+  /** 远程电脑：内置被控端 MCP 服务配置与状态 */
+  remotePcStatus: 'remote-pc:status',
+  remotePcSave: 'remote-pc:save',
+  remotePcNewToken: 'remote-pc:new-token',
+  remotePcCopyConfig: 'remote-pc:copy-config',
+  remotePcOpenInfo: 'remote-pc:open-info'
 } as const
 
 /** main → renderer 的事件推送 */
@@ -1972,6 +1979,16 @@ export interface PantryApi {
   getMessageById(msgId: string): Promise<MessageView | null>
   /** 应用级设置（通知/手动节点/扫描网段） */
   saveAppSettings(patch: AppSettingsPatch): Promise<SettingsView>
+  /** 远程电脑：读取内置被控端 MCP 服务状态（含 Token，仅本地渲染层可见） */
+  getRemotePcStatus(): Promise<RemotePcStatus>
+  /** 远程电脑：保存配置并按 enabled 启动/停止服务 */
+  saveRemotePcSettings(config: RemotePcConfig): Promise<RemotePcSaveResult>
+  /** 远程电脑：生成新的 64 位十六进制 Token（需保存后生效） */
+  newRemotePcToken(): Promise<string>
+  /** 远程电脑：复制给控制端 AI 的 mcpServers 配置（含 Token） */
+  copyRemotePcConfig(): Promise<RemotePcCopyResult>
+  /** 远程电脑：打开桌面接入信息文件 */
+  openRemotePcInfo(): Promise<boolean>
   /** 校验 6 位锁屏密码；连续失败会返回冷却时间。 */
   verifyLockPin(pin: string): Promise<LockVerifyResult>
   /** 设置 / 修改 6 位锁屏密码（主进程只保存 scrypt 哈希）。 */

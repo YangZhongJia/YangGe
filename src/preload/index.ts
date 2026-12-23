@@ -111,6 +111,7 @@ import {
   type WorkTaskStatus,
   type WorkTaskView
 } from '../shared/ipc'
+import type { RemotePcConfig, RemotePcCopyResult, RemotePcSaveResult, RemotePcStatus } from '../shared/remote-pc'
 import type { NudgeStyle, ShareMode } from '../shared/protocol'
 import type { DuelAction, DuelCommandResult, DuelStateEvent, DuelView } from '../shared/duel'
 import { createCaptureInitReplay } from './capture-init-replay'
@@ -364,6 +365,16 @@ const api: PantryApi = {
     ipcRenderer.invoke(IpcChannels.msgGet, msgId),
   saveAppSettings: (patch: AppSettingsPatch): Promise<SettingsView> =>
     ipcRenderer.invoke(IpcChannels.settingsSaveApp, patch),
+  getRemotePcStatus: (): Promise<RemotePcStatus> =>
+    ipcRenderer.invoke(IpcChannels.remotePcStatus),
+  saveRemotePcSettings: (config: RemotePcConfig): Promise<RemotePcSaveResult> =>
+    ipcRenderer.invoke(IpcChannels.remotePcSave, config),
+  newRemotePcToken: (): Promise<string> =>
+    ipcRenderer.invoke(IpcChannels.remotePcNewToken),
+  copyRemotePcConfig: (): Promise<RemotePcCopyResult> =>
+    ipcRenderer.invoke(IpcChannels.remotePcCopyConfig),
+  openRemotePcInfo: (): Promise<boolean> =>
+    ipcRenderer.invoke(IpcChannels.remotePcOpenInfo),
   verifyLockPin: (pin: string): Promise<LockVerifyResult> =>
     ipcRenderer.invoke(IpcChannels.lockVerify, pin),
   setLockPin: (pin: string): Promise<SettingsView> =>

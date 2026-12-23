@@ -46,6 +46,7 @@ import PresenceIcon from './components/PresenceIcon.vue'
 import CabinetList from './components/CabinetList.vue'
 import CabinetPane from './components/CabinetPane.vue'
 import RecordPane from './components/RecordPane.vue'
+import RemotePcPane from './components/RemotePcPane.vue'
 import ToolboxPane from './components/ToolboxPane.vue'
 import ActivityIndicator from './components/ActivityIndicator.vue'
 import WorkTasksPane from './components/WorkTasksPane.vue'
@@ -57,7 +58,7 @@ import { teahouseDarkThemeOverrides, teahouseLightThemeOverrides } from './ui/na
 import { accentPalette, normalizeAccent } from './utils/accents'
 import { releaseHighlightsFor, VERSION_SEEN_KEY } from './data/release-highlights'
 
-type Tab = 'chat' | 'contacts' | 'forum' | 'pi' | 'cabinet' | 'agent' | 'tasks' | 'record' | 'toolbox'
+type Tab = 'chat' | 'contacts' | 'forum' | 'pi' | 'cabinet' | 'agent' | 'tasks' | 'record' | 'toolbox' | 'remote-pc'
 
 // 暂时隐藏协作任务与 Agent 入口；保留页面、store 与 IPC，打开此开关即可恢复。
 const SHOW_TASK_AGENT_ENTRIES = false
@@ -135,7 +136,7 @@ function openToolbox(): void {
   tab.value = 'toolbox'
 }
 
-function openToolboxPage(page: 'record' | 'cabinet'): void {
+function openToolboxPage(page: 'record' | 'cabinet' | 'remote-pc'): void {
   tab.value = page
 }
 
@@ -901,7 +902,7 @@ onUnmounted(() => {
     </div>
 
     <aside
-      v-if="tab !== 'agent' && tab !== 'tasks' && tab !== 'pi' && tab !== 'record' && tab !== 'forum' && tab !== 'toolbox'"
+      v-if="tab !== 'agent' && tab !== 'tasks' && tab !== 'pi' && tab !== 'record' && tab !== 'forum' && tab !== 'toolbox' && tab !== 'remote-pc'"
       class="list"
     >
       <div v-if="tab !== 'cabinet'" class="search-box">
@@ -945,16 +946,17 @@ onUnmounted(() => {
     <main class="content">
       <component :is="ForumPane" v-if="tab === 'forum' && ForumPane" />
       <ToolboxPane v-else-if="tab === 'toolbox'" @open="openToolboxPage" />
-      <div v-else-if="tab === 'record' || tab === 'cabinet'" class="tool-subpage">
+      <div v-else-if="tab === 'record' || tab === 'cabinet' || tab === 'remote-pc'" class="tool-subpage">
         <header class="tool-subhead">
           <button type="button" class="tool-back" @click="backToToolbox">
             <PantryIcon name="chevron-left" :size="15" />
             <span>{{ tr('工具箱') }}</span>
           </button>
-          <span class="tool-subtitle">{{ tab === 'record' ? tr('录屏') : tr('文件柜') }}</span>
+          <span class="tool-subtitle">{{ tab === 'record' ? tr('录屏') : tab === 'cabinet' ? tr('文件柜') : tr('远程电脑') }}</span>
         </header>
         <div class="tool-subbody">
           <RecordPane v-if="tab === 'record'" />
+          <RemotePcPane v-else-if="tab === 'remote-pc'" />
           <CabinetPane v-else />
         </div>
       </div>
