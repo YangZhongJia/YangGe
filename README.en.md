@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://github.com/YangZhongJia/YangGe/releases">
-    <img src="https://img.shields.io/badge/version-1.15.8-3D8B6B?style=flat-square" alt="Version 1.15.8" />
+    <img src="https://img.shields.io/badge/version-1.15.9-3D8B6B?style=flat-square" alt="Version 1.15.9" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-3D8B6B?style=flat-square" alt="GPL-3.0-only" />
@@ -54,7 +54,11 @@ Start YangGe on computers connected to the same local network and they discover 
 
 > **1.15.4 recap**: Chat interactions include **stone skipping** — a stone hops along the line between your message avatar and your contact's, throwing a ripple at every touch before landing on their avatar. Both sides need 1.15.4+; the menu entry is disabled with an explanation against older versions. This release also fixes forum history backfill and old-client sync cursors, and smooths code-block folding in AI coding. See [recent updates](#recent-updates).
 
-## Recent updates (v1.15.8)
+## Recent updates (v1.15.9)
+
+**v1.15.9**
+
+- **Fix missing update prompts on some clients**: when the application version changes, the node profile revision now increments automatically, so peers refresh the version and update-source capability instead of keeping cached profile data.
 
 **v1.15.8**
 

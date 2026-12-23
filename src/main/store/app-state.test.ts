@@ -138,3 +138,40 @@ describe('资料版本与持久化', () => {
     expect(JSON.parse(readFileSync(state.configPath, 'utf8')).profileRev).toBe(previousRev)
   })
 })
+
+describe('应用版本升级后的资料刷新', () => {
+  it('版本变化时递增 profileRev 并落盘，同版本重启不再递增', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pantry-version-rev-'))
+    directories.push(directory)
+    const first = loadAppState(directory, '1.15.8')
+    expect(first.profile.ver).toBe('1.15.8')
+    expect(first.profile.profileRev).toBe(1)
+
+    const second = loadAppState(directory, '1.15.9')
+    expect(second.profile.ver).toBe('1.15.9')
+    expect(second.profile.profileRev).toBe(2)
+    expect(JSON.parse(readFileSync(join(directory, 'config.json'), 'utf8'))).toMatchObject({
+      appVersion: '1.15.9',
+      profileRev: 2
+    })
+
+    const third = loadAppState(directory, '1.15.9')
+    expect(third.profile.profileRev).toBe(2)
+  })
+
+  it('缺少 appVersion 的旧配置首次加载也递增一次，触发对端刷新能力', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pantry-legacy-rev-'))
+    directories.push(directory)
+    loadAppState(directory, '1.15.8')
+    const raw = JSON.parse(readFileSync(join(directory, 'config.json'), 'utf8')) as Record<string, unknown>
+    delete raw.appVersion
+    raw.profileRev = 7
+    writeFileSync(join(directory, 'config.json'), JSON.stringify(raw))
+    const upgraded = loadAppState(directory, '1.15.8')
+    expect(upgraded.profile.profileRev).toBe(8)
+    expect(JSON.parse(readFileSync(join(directory, 'config.json'), 'utf8'))).toMatchObject({
+      appVersion: '1.15.8',
+      profileRev: 8
+    })
+  })
+})

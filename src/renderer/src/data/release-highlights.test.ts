@@ -3,9 +3,9 @@ import { releaseHighlightsFor } from './release-highlights'
 
 describe('版本亮点', () => {
   it('当前版本列出修复项', () => {
-    const current = releaseHighlightsFor('1.15.8')
+    const current = releaseHighlightsFor('1.15.9')
     expect(current?.notes.length).toBeGreaterThan(0)
-    expect(current?.fixed).toBe(false)
+    expect(current?.fixed).toBe(true)
   })
 
   it('未登记的新版本仍有更新提示，空版本不弹窗', () => {

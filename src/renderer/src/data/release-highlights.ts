@@ -10,6 +10,14 @@ export interface ReleaseHighlights {
  * 主窗按 localStorage 中的 lastSeenVersion 判断是否展示，避免每次启动重复弹出。
  */
 export const RELEASE_HIGHLIGHTS: Record<string, ReleaseHighlights> = {
+  '1.15.9': {
+    version: '1.15.9',
+    notes: [
+      '修复升级后部分同事看不到新版更新提示的问题。',
+      '应用版本变化时自动递增节点资料版本，对端会重新接收当前版本号与更新源能力，不再沿用升级前的缓存资料。'
+    ],
+    fixed: true
+  },
   '1.15.8': {
     version: '1.15.8',
     notes: [

@@ -48,6 +48,8 @@ export interface ConfigFile {
   avatar: number
   avatarHash: string
   profileRev: number
+  /** 上次启动时的应用版本；版本变化会递增 profileRev，让对端刷新版本与能力 */
+  appVersion?: string
   /** 首次启动向导是否已完成（F-SYS-6） */
   setupDone: boolean
   /** 手动状态；锁屏/闲置的自动离开不覆盖它 */
@@ -495,6 +497,7 @@ export function loadAppState(
       avatar: -1,
       avatarHash: '',
       profileRev: 1,
+      appVersion,
       setupDone: false,
       presenceStatus: 'online',
       fileDir: '',
@@ -636,6 +639,19 @@ export function loadAppState(
     typeof config.showHideShortcut === 'string'
       ? config.showHideShortcut
       : 'CommandOrControl+Alt+P'
+
+  const storedAppVersion = typeof config.appVersion === 'string' ? config.appVersion : ''
+  const currentRev =
+    typeof config.profileRev === 'number' && Number.isInteger(config.profileRev) && config.profileRev >= 0
+      ? config.profileRev
+      : 1
+  if (storedAppVersion === appVersion) {
+    config.profileRev = currentRev
+  } else {
+    config.profileRev = currentRev + 1
+    config.appVersion = appVersion
+    atomicWriteJson(configPath, config)
+  }
 
   const profile: Profile = {
     nodeId: identity.nodeId,
