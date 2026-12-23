@@ -39,6 +39,8 @@ const USAGE = `阳鸽（YangGe）本地接口 CLI
        [--mention <nodeId>]... [--mention-all] [--reply-to <msgId>]
       发送消息；--mention-all 等价于 @所有人（@all）；--stdin 从标准输入读取正文；
       --mention / --mention-all / --reply-to 仅群聊（--group）可用
+  send-image (--peer <nodeId> | --group <groupId>) --path <file>
+      发送本地图片消息（--path 为本机图片绝对路径；图片格式与大小由阳鸽校验）
   events [--since N] [--timeout N] [--follow]
       拉取或监听事件；单次默认 timeout=0，--follow 默认 timeout=25 且每轮输出一行 JSON；
       --since 缺省时先调用 /v1/status 取 eventCursor 作为起点；--follow 遇连接错误
@@ -529,6 +531,28 @@ async function commandSend(rest) {
   printJson(data, opts.pretty);
 }
 
+async function commandSendImage(rest) {
+  const opts = parseOptions(rest, {
+    peer: { key: 'peer', type: 'string' },
+    group: { key: 'group', type: 'string' },
+    path: { key: 'path', type: 'string' }
+  });
+  const target = pickOne(opts, [
+    { key: 'peer', flag: '--peer' },
+    { key: 'group', flag: '--group' }
+  ]);
+  const imagePath = requireNonEmpty(opts.path, '--path');
+  const body = {
+    to: {
+      type: target.key === 'peer' ? 'peer' : 'group',
+      id: target.value
+    },
+    path: imagePath
+  };
+  const data = await apiRequest('POST', '/v1/images', body);
+  printJson(data, opts.pretty);
+}
+
 async function getEventStartCursor() {
   const status = await apiRequest('GET', '/v1/status');
   const cursor = status && typeof status === 'object' ? status.eventCursor : undefined;
@@ -613,6 +637,7 @@ async function main() {
   if (command === 'conversations') return commandConversations(rest);
   if (command === 'messages') return commandMessages(rest);
   if (command === 'send') return commandSend(rest);
+  if (command === 'send-image') return commandSendImage(rest);
   if (command === 'events') return commandEvents(rest);
   throw usageError(`未知命令：${command}`);
 }

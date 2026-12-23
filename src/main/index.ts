@@ -67,7 +67,7 @@ import {
 } from 'node:fs'
 import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path'
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   DEFAULT_CAPTURE_SHORTCUT,
   DEFAULT_SHOWHIDE_SHORTCUT,
@@ -593,8 +593,9 @@ if (!gotLock) {
     return value.byteLength <= IMAGE_SEND_MAX_BYTES ? value : null
   }
 
-  function parseImageOfferPath(value: unknown): string | null {
-    if (typeof value !== 'string' || value.length === 0 || value.length > 2048) return null
+  function parseImageOfferPath(value: unknown, maxLength = 2048): string | null {
+    if (typeof value !== 'string' || value.length === 0 || value.length > maxLength) return null
+    if (value.includes('\0')) return null
     return IMAGE_EXTS.has(extname(value).toLowerCase()) ? value : null
   }
 
@@ -637,6 +638,17 @@ if (!gotLock) {
     return (await offer(targetId, [path], want, want === 'image' ? tableTextMeta : undefined)) ?? null
   }
 
+  async function offerImagePath(
+    targetId: string,
+    path: string,
+    offer: OfferImagePaths
+  ): Promise<MessageView | null> {
+    const staged = await stageOutgoingImagePath(path)
+    if (!staged) return null
+    const want = (await imagePreview.inspectInlinePath(staged)) ? 'image' : 'file'
+    return (await offer(targetId, [staged], want)) ?? null
+  }
+
   async function handleImagePath(
     senderId: number,
     target: unknown,
@@ -648,10 +660,7 @@ if (!gotLock) {
     if (!targetId || !path) return null
     if (!files?.canSend()) return null
     if (!rendererPathGrants.consume(senderId, [path])) return null
-    const staged = await stageOutgoingImagePath(path)
-    if (!staged) return null
-    const want = (await imagePreview.inspectInlinePath(staged)) ? 'image' : 'file'
-    return (await offer(targetId, [staged], want)) ?? null
+    return offerImagePath(targetId, path, offer)
   }
 
   function managedTransferMediaView(transferId: string): TransferView | null {
@@ -3459,6 +3468,22 @@ if (!gotLock) {
           return groups?.sendText(input.to.id, input.text, input.mentions, input.replyTo ?? undefined) ?? null
         }
         return chat?.sendText(input.to.id, input.text) ?? null
+      },
+      sendImage: async (input) => {
+        const targetId = parseImageSendTarget(input.to.id)
+        const path = parseImageOfferPath(input.path, 4096)
+        if (!targetId || !path || !isAbsolute(path)) return null
+        if (!files?.canSend()) return null
+        try {
+          return await offerImagePath(targetId, path, (id, paths, want) =>
+            input.to.type === 'group'
+              ? files?.offerGroupPaths(id, paths, want)
+              : files?.offerPaths(id, paths, want)
+          )
+        } catch (err) {
+          console.warn('[local-api] 发送图片失败：', err)
+          return null
+        }
       }
     }
   }

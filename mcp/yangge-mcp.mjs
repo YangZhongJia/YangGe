@@ -404,6 +404,24 @@ const TOOLS = [
     }
   },
   {
+    name: 'yangge_send_image',
+    description:
+      '以本机用户身份发送本地图片消息。peerId 与 groupId 二选一；path 必填，为本机图片绝对路径（png/jpg/jpeg/gif/webp/bmp）。图片格式与大小由阳鸽校验；发送前先确认目标 nodeId/groupId 无误。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        peerId: { type: 'string', description: '私聊对方节点 ID（与 groupId 二选一）' },
+        groupId: { type: 'string', description: '群聊 groupId（与 peerId 二选一）' },
+        path: {
+          type: 'string',
+          description: '本机图片绝对路径，例如 C:\\Users\\me\\Pictures\\a.png 或 /home/me/a.png'
+        }
+      },
+      required: ['path'],
+      anyOf: [{ required: ['peerId'] }, { required: ['groupId'] }]
+    }
+  },
+  {
     name: 'yangge_wait_events',
     description:
       '等待新消息 / 消息状态事件（长轮询）。since 缺省时先取当前 eventCursor；timeoutSeconds 0..60（默认 25）。返回 {cursor,events,resync?}。',
@@ -473,6 +491,17 @@ async function runTool(name, rawArgs) {
       if (mentions !== undefined && mentions.length > 0) body.mentions = mentions;
       if (replyTo !== undefined) body.replyTo = replyTo;
       return apiRequest('POST', '/v1/messages', body);
+    }
+    case 'yangge_send_image': {
+      const target = pickOneId(args, ['peerId', 'groupId']);
+      const imagePath = optString(args, 'path', true);
+      return apiRequest('POST', '/v1/images', {
+        to: {
+          type: target.key === 'peerId' ? 'peer' : 'group',
+          id: target.value
+        },
+        path: imagePath
+      });
     }
     case 'yangge_wait_events': {
       const sinceOpt = optInteger(args, 'since', 0, Number.MAX_SAFE_INTEGER);

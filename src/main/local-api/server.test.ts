@@ -11,6 +11,7 @@ import type {
   LocalApiGroup,
   LocalApiListMessagesInput,
   LocalApiPort,
+  LocalApiSendImageInput,
   LocalApiSendInput,
   LocalApiStatus
 } from './ports'
@@ -49,8 +50,11 @@ class FakePort implements LocalApiPort {
   lastContactsInput: ContactCall | null = null
   lastListMessagesInput: LocalApiListMessagesInput | null = null
   lastSendInput: LocalApiSendInput | null = null
+  lastSendImageInput: LocalApiSendImageInput | null = null
   sentMessage: MessageView = makeMessage('msg-sent')
+  sentImageMessage: MessageView = makeMessage('img-sent', { kind: 'image', text: undefined })
   sendFails = false
+  sendImageFails = false
 
   status(): LocalApiStatus {
     return this.statusData
@@ -85,6 +89,11 @@ class FakePort implements LocalApiPort {
   sendMessage(input: LocalApiSendInput): MessageView | null {
     this.lastSendInput = input
     return this.sendFails ? null : this.sentMessage
+  }
+
+  async sendImage(input: LocalApiSendImageInput): Promise<MessageView | null> {
+    this.lastSendImageInput = input
+    return this.sendImageFails ? null : this.sentImageMessage
   }
 }
 
@@ -263,7 +272,8 @@ describe('LocalApiServer', () => {
       ['POST', '/v1/conversations'],
       ['POST', '/v1/events'],
       ['POST', '/v1/messages/msg-1'],
-      ['PUT', '/v1/messages']
+      ['PUT', '/v1/messages'],
+      ['GET', '/v1/images']
     ]
     for (const [method, path] of cases) {
       const res = await call(method, path)
@@ -463,6 +473,59 @@ describe('LocalApiServer', () => {
     })
     expect(failed.status).toBe(400)
     expect(failed.json).toEqual({ ok: false, error: { code: 'send_failed', message: '消息发送失败' } })
+  })
+
+  it('POST /v1/images 校验目标与路径，成功调用 sendImage 并返回消息', async () => {
+    const invalidJson = await call('POST', '/v1/images', { body: '{bad json' })
+    expect(invalidJson.status).toBe(400)
+
+    const invalidCases: Array<unknown> = [
+      { to: { type: 'peer', id: 'node-a' } },
+      { to: { type: 'other', id: 'node-a' }, path: 'a.png' },
+      { to: { type: 'peer', id: '   ' }, path: 'a.png' },
+      { to: { type: 'peer', id: ` ${'p'.repeat(129)} ` }, path: 'a.png' },
+      { to: { type: 'peer', id: 'node-a' }, path: 123 },
+      { to: { type: 'peer', id: 'node-a' }, path: '   ' },
+      { to: { type: 'peer', id: 'node-a' }, path: `a${'b'.repeat(4096)}.png` },
+      { to: { type: 'peer', id: 'node-a' }, path: 'bad\0.png' }
+    ]
+    for (const body of invalidCases) {
+      const res = await call('POST', '/v1/images', { body: JSON.stringify(body) })
+      expect(res.status).toBe(400)
+      expect(res.json.ok).toBe(false)
+    }
+
+    const peer = await call('POST', '/v1/images', {
+      body: JSON.stringify({
+        to: { type: 'peer', id: ' node-a ' },
+        path: '  C:\\Users\\me\\a.png  '
+      })
+    })
+    expect(peer.status).toBe(200)
+    expect(fake.lastSendImageInput).toEqual({
+      to: { type: 'peer', id: 'node-a' },
+      path: 'C:\\Users\\me\\a.png'
+    })
+    expect(peer.json).toEqual({ ok: true, data: fake.sentImageMessage })
+
+    const group = await call('POST', '/v1/images', {
+      body: JSON.stringify({ to: { type: 'group', id: 'g1' }, path: '/tmp/a.png' })
+    })
+    expect(group.status).toBe(200)
+    expect(fake.lastSendImageInput).toEqual({
+      to: { type: 'group', id: 'g1' },
+      path: '/tmp/a.png'
+    })
+
+    fake.sendImageFails = true
+    const failed = await call('POST', '/v1/images', {
+      body: JSON.stringify({ to: { type: 'peer', id: 'node-a' }, path: '/tmp/a.png' })
+    })
+    expect(failed.status).toBe(400)
+    expect(failed.json).toEqual({
+      ok: false,
+      error: { code: 'send_failed', message: '图片发送失败' }
+    })
   })
 
   it('超限请求体提前返回 413，不等待请求结束', async () => {

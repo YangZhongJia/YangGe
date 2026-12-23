@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { MessageView } from '../../shared/ipc'
 import { LocalApiEventHub, type LocalApiCancelSignal } from './event-hub'
-import type { LocalApiPort, LocalApiSendInput } from './ports'
+import type { LocalApiPort, LocalApiSendImageInput, LocalApiSendInput } from './ports'
 
 export interface LocalApiServerOptions {
   userDataDir: string
@@ -471,6 +471,12 @@ export class LocalApiServer {
       return
     }
 
+    if (pathname === '/v1/images') {
+      if (method !== 'POST') return this.methodNotAllowed(res)
+      await this.handleSendImage(req, res)
+      return
+    }
+
     if (pathname.startsWith('/v1/messages/')) {
       if (method !== 'GET') return this.methodNotAllowed(res)
       this.handleGetMessage(pathname.slice('/v1/messages/'.length), res)
@@ -674,6 +680,75 @@ export class LocalApiServer {
     const message = this.provider.sendMessage(input)
     if (!message) {
       fail(res, 400, 'send_failed', '消息发送失败')
+      return
+    }
+    ok(res, message)
+  }
+
+  private async handleSendImage(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await readBody(req)
+    if (!body.ok) {
+      if (body.kind === 'too_large') {
+        req.resume()
+        const closeConn = (): void => {
+          if (!req.destroyed) req.destroy()
+        }
+        res.once('finish', closeConn)
+        res.once('close', closeConn)
+        fail(res, 413, 'payload_too_large', '请求体过大')
+      } else {
+        fail(res, 400, 'bad_request', '请求体读取失败')
+      }
+      return
+    }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(body.text)
+    } catch {
+      fail(res, 400, 'bad_request', '请求体不是有效 JSON')
+      return
+    }
+    if (!isPlainObject(parsed)) {
+      fail(res, 400, 'bad_request', '请求体必须是对象')
+      return
+    }
+    const toRaw = parsed.to
+    if (!isPlainObject(toRaw)) {
+      fail(res, 400, 'bad_request', 'to 参数无效')
+      return
+    }
+    const toType = toRaw.type
+    const toIdRaw = toRaw.id
+    if (toType !== 'peer' && toType !== 'group') {
+      fail(res, 400, 'bad_request', 'to.type 必须是 peer 或 group')
+      return
+    }
+    if (typeof toIdRaw !== 'string') {
+      fail(res, 400, 'bad_request', 'to.id 无效')
+      return
+    }
+    const toId = toIdRaw.trim()
+    if (toId.length === 0 || toId.length > 128) {
+      fail(res, 400, 'bad_request', 'to.id 无效')
+      return
+    }
+    const pathRaw = parsed.path
+    if (typeof pathRaw !== 'string') {
+      fail(res, 400, 'bad_request', 'path 必须是字符串')
+      return
+    }
+    const pathValue = pathRaw.trim()
+    if (pathValue.length === 0 || pathValue.length > 4096 || pathValue.includes('\0')) {
+      fail(res, 400, 'bad_request', 'path 无效')
+      return
+    }
+    const input: LocalApiSendImageInput = {
+      to: { type: toType, id: toId },
+      path: pathValue
+    }
+    const message = await this.provider.sendImage(input)
+    if (!message) {
+      fail(res, 400, 'send_failed', '图片发送失败')
       return
     }
     ok(res, message)

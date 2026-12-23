@@ -38,6 +38,11 @@ export interface LocalApiSendInput {
   replyTo: string | null
 }
 
+export interface LocalApiSendImageInput {
+  to: { type: 'peer' | 'group'; id: string }
+  path: string
+}
+
 export interface LocalApiListMessagesInput {
   convId: string | null
   peerId: string | null
@@ -54,4 +59,5 @@ export interface LocalApiPort {
   listMessages(input: LocalApiListMessagesInput): MessageView[]
   getMessage(id: string): MessageView | null
   sendMessage(input: LocalApiSendInput): MessageView | null
+  sendImage(input: LocalApiSendImageInput): Promise<MessageView | null>
 }
